@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs Cemu on a hidden desktop (TV above, GamePad below) and streams it with a private Sunshine instance.
 # Usage: cemu3ds.sh [--no-sunshine] [game]     Without a game, it waits until one is picked on the 3DS.
-#        cemu3ds.sh stop
+#        cemu3ds.sh stop | status          status says "off", "waiting" or "playing"
 set -euo pipefail
 
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
@@ -9,9 +9,17 @@ state=${CEMU3DS_STATE:-$HOME/.config/cemu-3ds-stream}
 run=${XDG_RUNTIME_DIR:?}/cemu-3ds-stream
 gpu=${CEMU3DS_GPU:-/dev/dri/renderD128}
 menu_h=${CEMU3DS_MENU_H:-26}
+# Every process of a session inherits the lock, so a free lock means all of them are gone.
+free() { [[ ! -e $run/lock ]] || flock -w "$1" "$run/lock" true; }
+family() { local p; for p in $(pgrep -P "$1"); do echo "$p"; family "$p"; done; }
+if [[ ${1:-} == status ]]; then
+  if free 0; then echo off; exit; fi
+  for pid in $(family "$(cat "$run/pid")"); do
+    if [[ $(cat "/proc/$pid/comm" 2>/dev/null) == cemu ]]; then echo playing; exit; fi
+  done
+  echo waiting; exit
+fi
 if [[ ${1:-} == stop ]]; then
-  # Every process of a session inherits the lock, so a free lock means all of them are gone.
-  free() { [[ ! -e $run/lock ]] || flock -w "$1" "$run/lock" true; }
   if free 0; then echo "cemu3ds is not running"; exit 0; fi
   pid=$(cat "$run/pid" 2>/dev/null || true)
   [[ -n $pid && $(cat "/proc/$pid/comm" 2>/dev/null) == labwc ]] && kill "$pid"
@@ -90,7 +98,6 @@ pad=$cemu_conf/controllerProfiles/controller0.xml
 # 3DS disconnects, and asking for the same game again just continues it.
 game_pid= current=
 running() { [[ -n $game_pid ]] && kill -0 "$game_pid" 2>/dev/null; }
-family() { local p; for p in $(pgrep -P "$1"); do echo "$p"; family "$p"; done; }
 
 close_game() {
   running || return 0

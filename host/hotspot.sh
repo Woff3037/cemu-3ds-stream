@@ -1,7 +1,8 @@
 #!/bin/bash
 # Opens a Wi-Fi hotspot for the 3DS, while this PC stays on its own Wi-Fi.
-# Usage: hotspot.sh start | stop | status
+# Usage: hotspot.sh start [FILE] | stop | status
 #
+# With a FILE, the hotspot goes off by itself once no program holds a lock on it.
 # "start" and "stop" need admin rights, so they ask for your password. Apart
 # from the hotspot's password, nothing they change survives a restart.
 #
@@ -31,8 +32,15 @@ stop_program() {              # $1 = pid file, $2 = program name
   for _ in {1..30}; do [[ -e /proc/$pid ]] || return 0; sleep 0.1; done
 }
 
+follow() {                    # $1 = the file to watch
+  until flock -n "$1" true; do sleep 2; done
+  rm -f "$run/follow.pid"     # or root_down would stop this very program
+  root_down
+}
+
 root_down() {
   local wifi old
+  stop_program "$run/follow.pid" "${self##*/}"
   stop_program "$run/dnsmasq.pid" dnsmasq
   stop_program "$run/ap.pid" wpa_supplicant
   [[ ! -e /sys/class/net/$ap ]] || iw dev "$ap" del
@@ -47,12 +55,12 @@ root_down() {
     done
   fi
   if [[ -e $nm_conf ]]; then rm -f "$nm_conf"; nmcli general reload conf || true; fi
-  rm -f "$run"/{ap.conf,ap.log,ap.pid,dnsmasq.pid,leases,forwarding}
+  rm -f "$run"/{ap.conf,ap.log,ap.pid,dnsmasq.pid,follow.pid,leases,forwarding}
   [[ ! -d $run ]] || rmdir "$run"
 }
 
-root_up() {                   # $1 = the PC's Wi-Fi interface, $2 = channel, $3 = password file
-  local wifi=$1 channel=$2 psk mac
+root_up() {                   # $1 = the PC's Wi-Fi interface, $2 = channel, $3 = password file, $4 = file to follow
+  local wifi=$1 channel=$2 lock=${4:-} psk mac
   psk=$(< "$3")
   [[ $psk =~ ^[a-z0-9]{12}$ ]] || die "The password file $3 is damaged. Delete it and try again."
   [[ $channel =~ ^([1-9]|1[01])$ && -e /sys/class/net/$wifi ]] || die "Wrong arguments."
@@ -108,6 +116,7 @@ EOF
   dnsmasq --conf-file=/dev/null --interface="$ap" --except-interface=lo --bind-interfaces \
     --dhcp-range="${address%.*}.10,${address%.*}.50,12h" --dhcp-authoritative \
     --dhcp-leasefile="$run/leases" --pid-file="$run/dnsmasq.pid"
+  if [[ -f $lock ]]; then follow "$lock" < /dev/null > /dev/null 2>&1 & echo $! > "$run/follow.pid"; fi
 }
 
 # --- run as you ----------------------------------------------------------
@@ -133,7 +142,7 @@ start() {
     psk=$(LC_ALL=C tr -dc 'a-hjkmnp-z2-9' < <(head -c 1000 /dev/urandom))
     mkdir -p "${file%/*}"; ( umask 077; echo "${psk:0:12}" > "$file" )
   fi
-  pkexec "$self" root-up "$wifi" "$(pick_channel "$wifi")" "$file" || die "The hotspot did not start."
+  pkexec "$self" root-up "$wifi" "$(pick_channel "$wifi")" "$file" "$@" || die "The hotspot did not start."
   status
 }
 
@@ -153,8 +162,9 @@ status() {
 }
 
 case ${1:-} in
-  start|stop|status) "$1" ;;
+  start) shift; start "$@" ;;
+  stop|status) "$1" ;;
   root-up) shift; root_up "$@" ;;
   root-down) root_down ;;
-  *) sed -n '2,6s/^# \{0,1\}//p' "$self"; exit 1 ;;
+  *) sed -n '2,8s/^# \{0,1\}//p' "$self"; exit 1 ;;
 esac
