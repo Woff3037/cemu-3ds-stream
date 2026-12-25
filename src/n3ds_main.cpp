@@ -24,6 +24,7 @@
 #include "system/n3ds_connection.hpp"
 #include "system/pair_record.hpp"
 #include "video/video.hpp"
+#include "wiiu_layout.hpp"
 
 #include <3ds.h>
 #include <Limelight.h>
@@ -233,6 +234,7 @@ static int prompt_for_int(std::string initial_text) {
 
 static void prompt_for_stream_settings(PCONFIGURATION config) {
     std::vector<std::string> setting_names = {
+        "wiiu_mode",
         "width",
         "height",
         "fps",
@@ -265,7 +267,12 @@ static void prompt_for_stream_settings(PCONFIGURATION config) {
             break;
         }
 
-        if ("width" == setting_names[idx]) {
+        if ("wiiu_mode" == setting_names[idx]) {
+            config->wiiu_mode = prompt_for_boolean(
+                "Wii U mode: TV on top, GamePad on the touch screen\n"
+                "(always streams at 400x480)",
+                config->wiiu_mode);
+        } else if ("width" == setting_names[idx]) {
             config->stream.width =
                 prompt_for_int(std::to_string(config->stream.width));
         } else if ("height" == setting_names[idx]) {
@@ -314,7 +321,7 @@ static void prompt_for_stream_settings(PCONFIGURATION config) {
     }
 
     // Update the config file
-    char *config_file_path = (char *)MOONLIGHT_3DS_PATH "/moonlight.conf";
+    char *config_file_path = (char *)CONFIG_FILE_PATH;
     config_save(config_file_path, config);
 }
 
@@ -385,7 +392,7 @@ static inline void dispatch_loop(void *_unused_) {
 static inline void input_loop(void *input_handler_in) {
     N3dsInput *input_handler = static_cast<N3dsInput *>(input_handler_in);
     auto connection_listener = N3dsConnectionListener::get_instance();
-    input_handler->force_touchscreen_menu();
+    input_handler->start();
     while (!connection_listener->is_connection_closed()) {
         gspWaitForAnyEvent();
         input_handler->n3dsinput_handle_event();
@@ -458,16 +465,16 @@ static void stream(PSERVER_DATA server, PCONFIGURATION config, int appId,
     printf(
         "Loading...\nStream %dx%d, %dfps, %dkbps, sops=%d, localaudio=%d, quitappafter=%d,\
  viewonly=%d, encryption=%x, video_decoder=%d, swapfacebuttons=%d, swaptriggersandshoulders=%d,\
- usetriggersformouse=%d, motion_controls=%d\n",
+ usetriggersformouse=%d, motion_controls=%d, wiiu_mode=%d\n",
         config->stream.width, config->stream.height, config->stream.fps,
         config->stream.bitrate, config->sops, config->localaudio,
         config->quitappafter, config->viewonly, config->stream.encryptionFlags,
         config->video_decoder, config->swap_face_buttons,
         config->swap_triggers_and_shoulders, config->use_triggers_for_mouse,
-        config->motion_controls);
+        config->motion_controls, config->wiiu_mode);
 
     auto connection_listener =
-        N3dsConnectionListener::create_instance(config->motion_controls);
+        N3dsConnectionListener::create_instance();
     int status = LiStartConnection(&server->serverInfo, &config->stream,
                                    &n3ds_connection_callbacks, video_callbacks,
                                    audio_callbacks, NULL, DISPLAY_FULLSCREEN,
@@ -537,6 +544,11 @@ static void action_stream(CONFIGURATION *config, SERVER_DATA *server) {
 
     config->stream.supportedVideoFormats = VIDEO_FORMAT_H264;
 
+    if (config->wiiu_mode) {
+        config->stream.width = wiiu::STREAM_W;
+        config->stream.height = wiiu::STREAM_H;
+    }
+
     consoleClear();
 
     std::shared_ptr<N3dsInput> input_handler = nullptr;
@@ -547,7 +559,7 @@ static void action_stream(CONFIGURATION *config, SERVER_DATA *server) {
         input_handler = std::make_shared<N3dsInput>(
             config->stream.width, config->stream.height,
             config->swap_face_buttons, config->swap_triggers_and_shoulders,
-            config->use_triggers_for_mouse);
+            config->use_triggers_for_mouse, config->motion_controls);
     }
     stream(server, config, appId, input_handler);
 }

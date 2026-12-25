@@ -26,14 +26,14 @@
 
 class N3dsConnectionListener : public ISubscriber {
   public:
-    N3dsConnectionListener(bool enable_motion);
+    N3dsConnectionListener();
     ~N3dsConnectionListener();
 
     void accept(IMessage *msg) override;
 
-    static N3dsConnectionListener *create_instance(bool enable_motion) {
+    static N3dsConnectionListener *create_instance() {
         if (instance == nullptr) {
-            instance = std::make_unique<N3dsConnectionListener>(enable_motion);
+            instance = std::make_unique<N3dsConnectionListener>();
         }
         return instance.get();
     }
@@ -45,15 +45,11 @@ class N3dsConnectionListener : public ISubscriber {
     void connection_terminated(int errorCode);
     void connection_log_message(const char *format, va_list arglist);
     void connection_status_update(int status);
-    void set_motion_event_state(unsigned short controllerNumber,
-                                unsigned char motionType,
-                                unsigned short reportRateHz);
 
     bool is_connection_closed();
 
   private:
     static std::unique_ptr<N3dsConnectionListener> instance;
-    bool enable_motion;
     AtomicVar<bool> debug = false;
     AtomicVar<bool> connection_closed = false;
 };

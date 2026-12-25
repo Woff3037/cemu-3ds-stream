@@ -33,7 +33,7 @@ include $(DEVKITARM)/3ds_rules
 #     - icon.png
 #     - <libctru folder>/default_icon.png
 #---------------------------------------------------------------------------------
-TARGET		:=	moonlight
+TARGET		:=	cemu-3ds-stream
 BUILD		:=	build
 SOURCES		:=	src \
 				src/system/ \
@@ -62,17 +62,17 @@ GFXBUILD	:=	$(BUILD)
 
 
 # 3dsx
-APP_TITLE	:=	Moonlight
-APP_DESCRIPTION	:=	Moonlight Streaming Client
-APP_AUTHOR	:=	zoeyjodon
-ICON		:=	3ds/res/ic_moonlight.png
+APP_TITLE	:=	Cemu 3DS Stream
+APP_DESCRIPTION	:=	Wii U streaming, based on Moonlight N3DS
+APP_AUTHOR	:=	zoeyjodon, Woff3037
+ICON		:=	3ds/res/icon.png
 
 # CIA
 BANNER_AUDIO	:=	3ds/res/banner.wav
-BANNER_IMAGE	:=	3ds/res/banner.png
+BANNER_IMAGE	:=	3ds/res/banner_cemu.png
 RSF_PATH		:=	3ds/res/app.rsf
-UNIQUE_ID		:=	0x3600
-PRODUCT_CODE	:=	CTR-P-MOONLIGHT
+UNIQUE_ID		:=	0xF83D5
+PRODUCT_CODE	:=	CTR-P-CEMU3DS
 ICON_FLAGS		:=	nosavebackups,visible
 
 # Version
@@ -96,7 +96,7 @@ CFLAGS	+=	$(INCLUDE) -D__3DS__ -DUSE_MBEDTLS -Wno-implicit-function-declaration 
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fexceptions -std=gnu++17
 
 ASFLAGS	:=	-g $(ARCH)
-LDFLAGS	=	-specs=3dsx.specs $(ARCH) -Wl,-Map,$(notdir $*.map)
+LDFLAGS	=	-specs=3dsx.specs $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--wrap=enet_peer_throttle
 
 LIBS	:= -lswresample -lavformat -lswscale -lavcodec -lavutil -lcitro2d -lcitro3d -lfreetype -lpng -lbz2 -lopus -lexpat -lm -lcurl -lssl -lcrypto -lmbedtls -lmbedx509 -lmbedcrypto -lz -lctru
 

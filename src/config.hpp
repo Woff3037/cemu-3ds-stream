@@ -53,6 +53,8 @@ typedef struct _CONFIGURATION {
     unsigned short port;
     VIDEO_DECODER_TYPE video_decoder;
     bool motion_controls;
+    // Cemu's TV and GamePad windows, sent as one 400x480 picture
+    bool wiiu_mode;
     bool swap_face_buttons;
     bool swap_triggers_and_shoulders;
     bool use_triggers_for_mouse;

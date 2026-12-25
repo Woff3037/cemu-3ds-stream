@@ -19,6 +19,7 @@
 #pragma once
 
 #include "../../system/message.hpp"
+#include "../../wiiu_layout.hpp"
 #include "keycode_map.hpp"
 #include <3ds.h>
 #include <memory>
@@ -31,12 +32,6 @@ typedef struct _GAMEPAD_STATE {
     short rightStickX = 0;
     short rightStickY = 0;
     int buttons = 0;
-    float accel_vector_x = 0;
-    float accel_vector_y = 0;
-    float accel_vector_z = 0;
-    float gyro_rate_x = 0;
-    float gyro_rate_y = 0;
-    float gyro_rate_z = 0;
 } GAMEPAD_STATE;
 
 class TouchHandlerBase {
@@ -175,6 +170,22 @@ class StretchTouchHandler : public TouchHandlerBase {
     void _handle_touch_down(touchPosition touch) override;
     void _handle_touch_up(touchPosition touch) override;
     void _handle_touch_hold(touchPosition touch) override;
+};
+
+class WiiUTouchHandler : public TouchHandlerBase {
+  public:
+    WiiUTouchHandler() = default;
+    ~WiiUTouchHandler();
+
+  private:
+    void _handle_touch_down(touchPosition touch) override;
+    void _handle_touch_up(touchPosition touch) override;
+    void _handle_touch_hold(touchPosition touch) override;
+    void release();
+
+  private:
+    bool touching = false;
+    wiiu::Stick last = {0, 0};
 };
 
 class MagnifyTouchHandler : public TouchHandlerBase {

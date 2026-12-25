@@ -38,16 +38,25 @@
 #define N3DS_C_STICK_MAX 100
 #define N3DS_ANALOG_POS_FACTOR 5
 
-// The 3DS only has one controller; set it to P1
+// The 3DS only has one controller; set it to P1. The Wii U mode adds a second
+// one that carries nothing but touches (see WiiUTouchHandler).
 #define CONTROLLER_NUMBER 0
-#define ACTIVE_GAMEPAD_MASK 1
+
+// Slightly faster than the 100 or so samples per second the sensors deliver
+static const float MOTION_INTERVAL_SECONDS = 0.008f;
 
 N3dsInput::N3dsInput(int image_width, int image_height, bool swap_face_buttons,
                      bool swap_triggers_and_shoulders,
-                     bool use_triggers_for_mouse_in) {
+                     bool use_triggers_for_mouse_in,
+                     bool motion_controls_in)
+    : motion_controls(motion_controls_in),
+      wiiu_mode(wiiu::matches(image_width, image_height)),
+      gamepad_mask(wiiu_mode ? 0b11 : 0b01) {
     hidInit();
     HIDUSER_GetGyroscopeRawToDpsCoefficient(&gyro_coeff);
-    _add_gamepad();
+    if (motion_controls) {
+        _start_sensors();
+    }
     use_triggers_for_mouse = use_triggers_for_mouse_in;
 
     // Ternary setup is less efficient, but more readable.
@@ -65,17 +74,10 @@ N3dsInput::N3dsInput(int image_width, int image_height, bool swap_face_buttons,
     aptSetHomeAllowed(false);
     touch_handler = std::make_unique<N3dsTouchscreenInput>(
         &gamepad_state, image_width, image_height);
-
-    auto pDispatcher = MessageDispatcher::get_instance();
-    pDispatcher->subscribe(MessageType::ENABLE_ACCEL, this);
-    pDispatcher->subscribe(MessageType::ENABLE_GYRO, this);
 }
 
 N3dsInput::~N3dsInput() {
-    auto pDispatcher = MessageDispatcher::get_instance();
-    pDispatcher->unsubscribe(MessageType::ENABLE_ACCEL, this);
-    pDispatcher->unsubscribe(MessageType::ENABLE_GYRO, this);
-
+    _stop_sensors();
     _remove_gamepad();
     gamepad_state = GAMEPAD_STATE();
     previous_state = GAMEPAD_STATE();
@@ -84,24 +86,87 @@ N3dsInput::~N3dsInput() {
     printf("Input handler shutdown successfully\n");
 }
 
-void N3dsInput::accept(IMessage *msg) {
-    if (msg->getMessageType() == MessageType::ENABLE_ACCEL) {
-        enable_accel.store(true);
-    } else if (msg->getMessageType() == MessageType::ENABLE_GYRO) {
-        enable_gyro.store(true);
+// Position of the newest sample. It moves about 100 times a second while the
+// sensor is running.
+static u32 accel_index() { return hidSharedMem[70]; }
+static u32 gyro_index() { return hidSharedMem[90]; }
+
+void N3dsInput::_start_sensors() {
+    // The console counts how often each sensor was switched on and off, and
+    // only reads it while the count is above zero. That count outlives apps.
+    // The regular Moonlight app switches the sensors off more often than on,
+    // which leaves the count below zero until the console restarts. So switch
+    // them on until samples really arrive. A single "off" at the end then
+    // brings the count back to zero, which repairs it for other apps too.
+    const int MAX_TRIES = 30;
+    const int WAKE_UP_STEPS = 25; // of 10 ms
+    int accel_tries = 0, gyro_tries = 0;
+
+    printf("Starting motion sensors...\n");
+    while ((!accel_running && accel_tries < MAX_TRIES) ||
+           (!gyro_running && gyro_tries < MAX_TRIES)) {
+        u32 accel_before = accel_index();
+        u32 gyro_before = gyro_index();
+        if (!accel_running) {
+            HIDUSER_EnableAccelerometer();
+            accel_tries++;
+        }
+        if (!gyro_running) {
+            HIDUSER_EnableGyroscope();
+            gyro_tries++;
+        }
+        for (int i = 0; i < WAKE_UP_STEPS && !(accel_running && gyro_running);
+             i++) {
+            svcSleepThread(10 * 1000 * 1000);
+            accel_running |= accel_index() != accel_before;
+            gyro_running |= gyro_index() != gyro_before;
+        }
+    }
+    printf("Accelerometer %s (%d), gyro %s (%d)\n",
+           accel_running ? "on" : "FAILED", accel_tries,
+           gyro_running ? "on" : "FAILED", gyro_tries);
+
+    // Undo everything for a sensor that never started
+    for (int i = 0; !accel_running && i < accel_tries; i++) {
+        HIDUSER_DisableAccelerometer();
+    }
+    for (int i = 0; !gyro_running && i < gyro_tries; i++) {
+        HIDUSER_DisableGyroscope();
     }
 }
 
+void N3dsInput::_stop_sensors() {
+    if (accel_running) {
+        HIDUSER_DisableAccelerometer();
+    }
+    if (gyro_running) {
+        HIDUSER_DisableGyroscope();
+    }
+    accel_running = gyro_running = false;
+}
+
+void N3dsInput::start() {
+    _add_gamepad();
+    set_touch_mode(wiiu_mode ? N3dsTouchType::WIIU_TOUCH
+                             : N3dsTouchType::MENU_TOUCH);
+}
+
 void N3dsInput::_add_gamepad() {
-    unsigned short capabilities = LI_CCAP_ACCEL | LI_CCAP_GYRO;
-    unsigned char type = LI_CTYPE_NINTENDO;
-    LiSendControllerArrivalEvent(CONTROLLER_NUMBER, ACTIVE_GAMEPAD_MASK, type,
+    // Sunshine picks the virtual controller from this. Only the PlayStation one
+    // passes motion on to games.
+    unsigned short capabilities =
+        motion_controls ? (LI_CCAP_ACCEL | LI_CCAP_GYRO) : 0;
+    unsigned char type = motion_controls ? LI_CTYPE_PS : LI_CTYPE_NINTENDO;
+    LiSendControllerArrivalEvent(CONTROLLER_NUMBER, gamepad_mask, type,
                                  SUPPORTED_BUTTONS, capabilities);
+    if (wiiu_mode) {
+        LiSendControllerArrivalEvent(wiiu::TOUCH_PAD_NUMBER, gamepad_mask,
+                                     LI_CTYPE_XBOX, A_FLAG, 0);
+    }
 }
 
 void N3dsInput::_remove_gamepad() {
-    LiSendMultiControllerEvent(CONTROLLER_NUMBER, ~ACTIVE_GAMEPAD_MASK, 0, 0, 0,
-                               0, 0, 0, 0);
+    LiSendMultiControllerEvent(CONTROLLER_NUMBER, 0, 0, 0, 0, 0, 0, 0, 0);
 }
 
 static inline int n3ds_to_li_button(u32 key_in, u32 key_n3ds, int key_li) {
@@ -157,22 +222,40 @@ bool N3dsInput::_gamepad_state_changed() {
                                   gamepad_state.rightStickY);
 }
 
-bool N3dsInput::_accelerometer_state_changed() {
-    return (previous_state.accel_vector_x != gamepad_state.accel_vector_x) ||
-           (previous_state.accel_vector_y != gamepad_state.accel_vector_y) ||
-           (previous_state.accel_vector_z != gamepad_state.accel_vector_z);
+void N3dsInput::set_touch_mode(N3dsTouchType type) {
+    MessageDispatcher::get_instance()->post(
+        std::make_shared<TouchStateChangedMsg>(type));
 }
 
-bool N3dsInput::_gyroscope_state_changed() {
-    return (previous_state.gyro_rate_x != gamepad_state.gyro_rate_x) ||
-           (previous_state.gyro_rate_y != gamepad_state.gyro_rate_y) ||
-           (previous_state.gyro_rate_z != gamepad_state.gyro_rate_z);
-}
+void N3dsInput::_send_motion() {
+    // Always send, even when nothing moved: motion packets may get lost, and
+    // the next one then puts the PC right again.
+    u64 now = svcGetSystemTick();
+    float seconds = (now - last_motion_tick) / float(SYSCLOCK_ARM11);
+    if (seconds < MOTION_INTERVAL_SECONDS) {
+        return;
+    }
+    last_motion_tick = now;
 
-void N3dsInput::force_touchscreen_menu() {
-    auto message =
-        std::make_shared<TouchStateChangedMsg>(N3dsTouchType::MENU_TOUCH);
-    MessageDispatcher::get_instance()->post(message);
+    accelVector raw_accel;
+    angularRate raw_gyro;
+    hidAccelRead(&raw_accel);
+    hidGyroRead(&raw_gyro);
+    MotionVec accel =
+        accel_to_moonlight(raw_accel.x, raw_accel.y, raw_accel.z);
+    // The console stores x, yaw, z. libctru calls them x, z, y.
+    MotionVec gyro =
+        gyro_to_moonlight(raw_gyro.x, raw_gyro.z, raw_gyro.y, gyro_coeff);
+    gyro = drift_filter.update(gyro, accel, std::min(seconds, 0.1f));
+
+    if (accel_running) {
+        LiSendControllerMotionEvent(CONTROLLER_NUMBER, LI_MOTION_TYPE_ACCEL,
+                                    accel.x, accel.y, accel.z);
+    }
+    if (gyro_running) {
+        LiSendControllerMotionEvent(CONTROLLER_NUMBER, LI_MOTION_TYPE_GYRO,
+                                    gyro.x, gyro.y, gyro.z);
+    }
 }
 
 void N3dsInput::n3dsinput_handle_event() {
@@ -197,7 +280,7 @@ void N3dsInput::n3dsinput_handle_event() {
     // Use the HOME button to open the menu
     if (aptCheckHomePressRejected()) {
         if (!menu_active) {
-            force_touchscreen_menu();
+            set_touch_mode(N3dsTouchType::MENU_TOUCH);
             menu_active = true;
         }
         return;
@@ -232,45 +315,19 @@ void N3dsInput::n3dsinput_handle_event() {
                                        BUTTON_RIGHT);
             }
             LiSendMultiControllerEvent(
-                CONTROLLER_NUMBER, ACTIVE_GAMEPAD_MASK, gamepad_state.buttons,
+                CONTROLLER_NUMBER, gamepad_mask, gamepad_state.buttons,
                 0, 0, gamepad_state.leftStickX, gamepad_state.leftStickY,
                 gamepad_state.rightStickX, gamepad_state.rightStickY);
         } else {
             LiSendMultiControllerEvent(
-                CONTROLLER_NUMBER, ACTIVE_GAMEPAD_MASK, gamepad_state.buttons,
+                CONTROLLER_NUMBER, gamepad_mask, gamepad_state.buttons,
                 gamepad_state.leftTrigger, gamepad_state.rightTrigger,
                 gamepad_state.leftStickX, gamepad_state.leftStickY,
                 gamepad_state.rightStickX, gamepad_state.rightStickY);
         }
     }
 
-    if (enable_accel.load()) {
-        accelVector accel_vector;
-        hidAccelRead(&accel_vector);
-        gamepad_state.accel_vector_x = trunc(accel_vector.x / accel_coeff);
-        gamepad_state.accel_vector_y = trunc(accel_vector.y / accel_coeff);
-        gamepad_state.accel_vector_z = trunc(accel_vector.z / accel_coeff);
-        if (_accelerometer_state_changed()) {
-            LiSendControllerMotionEvent(CONTROLLER_NUMBER, LI_MOTION_TYPE_ACCEL,
-                                        gamepad_state.accel_vector_x,
-                                        gamepad_state.accel_vector_y,
-                                        gamepad_state.accel_vector_z);
-        }
+    if (motion_controls) {
+        _send_motion();
     }
-
-    if (enable_gyro.load()) {
-        angularRate gyro_rate;
-        hidGyroRead(&gyro_rate);
-        gamepad_state.gyro_rate_x = trunc(-1 * gyro_rate.x / gyro_coeff);
-        gamepad_state.gyro_rate_y = trunc(gyro_rate.y / gyro_coeff);
-        gamepad_state.gyro_rate_z = trunc(-1 * gyro_rate.z / gyro_coeff);
-        if (_gyroscope_state_changed()) {
-            LiSendControllerMotionEvent(CONTROLLER_NUMBER, LI_MOTION_TYPE_GYRO,
-                                        gamepad_state.gyro_rate_x,
-                                        gamepad_state.gyro_rate_y,
-                                        gamepad_state.gyro_rate_z);
-        }
-    }
-
-    return;
 }

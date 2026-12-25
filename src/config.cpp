@@ -50,6 +50,7 @@ static struct option long_options[] = {
     {"port", required_argument, NULL, '6'},
     {"video_decoder", required_argument, NULL, '8'},
     {"motion_controls", required_argument, NULL, 'e'},
+    {"wiiu_mode", required_argument, NULL, 'f'},
     {"swapfacebuttons", required_argument, NULL, 'A'},
     {"swaptriggersandshoulders", required_argument, NULL, 'B'},
     {"usetriggersformouse", required_argument, NULL, 'C'},
@@ -67,6 +68,9 @@ void parse_argument(int c, char *value, PCONFIGURATION config) {
     case 'e':
         config->motion_controls =
             ((value != NULL) && (strcmp(value, "true") == 0));
+        break;
+    case 'f':
+        config->wiiu_mode = ((value != NULL) && (strcmp(value, "true") == 0));
         break;
     case 'g':
         config->stream.bitrate = atoi(value);
@@ -129,7 +133,7 @@ void parse_argument(int c, char *value, PCONFIGURATION config) {
 }
 
 bool config_file_parse(PCONFIGURATION config) {
-    std::ifstream config_file(MOONLIGHT_3DS_PATH "/moonlight.conf");
+    std::ifstream config_file(CONFIG_FILE_PATH);
     std::string line;
     while (std::getline(config_file, line)) {
         char *key = NULL, *value = NULL;
@@ -174,6 +178,7 @@ void config_save(char *filename, PCONFIGURATION config) {
     write_config_bool(fd, "usetriggersformouse",
                       config->use_triggers_for_mouse);
     write_config_bool(fd, "motion_controls", config->motion_controls);
+    write_config_bool(fd, "wiiu_mode", config->wiiu_mode);
 
     if (strcmp(config->app, "Steam") != 0)
         write_config_string(fd, "app", config->app);
@@ -210,7 +215,8 @@ void config_parse(int argc, char *argv[], PCONFIGURATION config) {
     config->stream.fps = 60;
     config->stream.encryptionFlags = ENCFLG_NONE;
     config->video_decoder = VIDEO_DECODER_TYPE::HARDWARE_VIDEO_DECODER;
-    config->motion_controls = false;
+    config->motion_controls = true;
+    config->wiiu_mode = true;
     config->swap_face_buttons = false;
     config->swap_triggers_and_shoulders = false;
     config->use_triggers_for_mouse = false;

@@ -57,10 +57,6 @@ void N3dsConnectionListener::connection_terminated(int errorCode) {
         break;
     }
 
-    if (enable_motion) {
-        HIDUSER_DisableAccelerometer();
-        HIDUSER_DisableGyroscope();
-    }
     connection_closed.store(true);
 }
 
@@ -87,41 +83,7 @@ void N3dsConnectionListener::connection_status_update(int status) {
     }
 }
 
-void N3dsConnectionListener::set_motion_event_state(
-    unsigned short controllerNumber, unsigned char motionType,
-    unsigned short reportRateHz) {
-    if (!enable_motion) {
-        return;
-    }
-
-    switch (motionType) {
-    case LI_MOTION_TYPE_ACCEL:
-        if (reportRateHz > 0) {
-            HIDUSER_EnableAccelerometer();
-            // Alert the input handler
-            auto pDispatcher = MessageDispatcher::get_instance();
-            auto msg = std::make_shared<GenericEventMsg>(ENABLE_ACCEL);
-            pDispatcher->post(msg);
-        } else {
-            HIDUSER_DisableAccelerometer();
-        }
-        break;
-    case LI_MOTION_TYPE_GYRO:
-        if (reportRateHz > 0) {
-            HIDUSER_EnableGyroscope();
-            // Alert the input handler
-            auto pDispatcher = MessageDispatcher::get_instance();
-            auto msg = std::make_shared<GenericEventMsg>(ENABLE_GYRO);
-            pDispatcher->post(msg);
-        } else {
-            HIDUSER_DisableGyroscope();
-        }
-        break;
-    }
-}
-
-N3dsConnectionListener::N3dsConnectionListener(bool enable_motion)
-    : enable_motion(enable_motion) {
+N3dsConnectionListener::N3dsConnectionListener() {
     MessageDispatcher::get_instance()->subscribe(
         MessageType::TOUCH_STATE_CHANGED, this);
     MessageDispatcher::get_instance()->subscribe(MessageType::EXIT_STREAM,
@@ -177,19 +139,8 @@ static void local_connection_status_update(int status) {
     }
 }
 
-static void local_set_motion_event_state(unsigned short controllerNumber,
-                                         unsigned char motionType,
-                                         unsigned short reportRateHz) {
-    auto instance = N3dsConnectionListener::get_instance();
-    if (instance != nullptr) {
-        instance->set_motion_event_state(controllerNumber, motionType,
-                                         reportRateHz);
-    }
-}
-
 CONNECTION_LISTENER_CALLBACKS n3ds_connection_callbacks{
     .connectionTerminated = local_connection_terminated,
     .logMessage = local_connection_log_message,
     .connectionStatusUpdate = local_connection_status_update,
-    .setMotionEventState = local_set_motion_event_state,
 };

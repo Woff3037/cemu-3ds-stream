@@ -18,6 +18,7 @@
  */
 
 #include "../system/dispatcher.hpp"
+#include "../wiiu_layout.hpp"
 #include "gamepad_bgr.h"
 #include "keyboard_bgr.h"
 #include "menu_bgr.h"
@@ -108,6 +109,14 @@ void VideoDecoderBase::_accept_touch_state_changed(N3dsTouchType ttype) {
             surface_width, surface_height, image_width, image_height,
             pixel_size);
         break;
+    case (N3dsTouchType::WIIU_TOUCH):
+        if (wiiu::matches(image_width, image_height)) {
+            renderer = std::make_unique<N3dsRendererWiiU>(
+                surface_width, surface_height, image_width, image_height,
+                pixel_size);
+            break;
+        }
+        [[fallthrough]];
     case (N3dsTouchType::DS_TOUCH):
         renderer = std::make_unique<N3dsRendererDualScreenStretch>(
             surface_width, surface_height, image_width, image_height,

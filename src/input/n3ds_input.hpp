@@ -19,38 +19,42 @@
 
 #pragma once
 
-#include "../system/AtomicVar.hpp"
-#include "../system/subscriber.hpp"
+#include "motion.hpp"
 #include "touch/N3dsTouchscreenInput.hpp"
 #include <stdbool.h>
 
-class N3dsInput : public ISubscriber {
+class N3dsInput {
   public:
     N3dsInput(int image_width, int image_height, bool swap_face_buttons,
-              bool swap_triggers_and_shoulders, bool use_triggers_for_mouse_in);
+              bool swap_triggers_and_shoulders, bool use_triggers_for_mouse_in,
+              bool motion_controls_in);
     ~N3dsInput();
-    void accept(IMessage *msg) override;
+    // Call once the stream is running. Anything sent earlier gets lost.
+    void start();
     void n3dsinput_handle_event();
-    void force_touchscreen_menu();
+    void set_touch_mode(N3dsTouchType type);
 
   private:
     void _add_gamepad();
     void _remove_gamepad();
     int _n3ds_to_li_buttons(u32 key_n3ds);
     bool _gamepad_state_changed();
-    bool _accelerometer_state_changed();
-    bool _gyroscope_state_changed();
+    void _start_sensors();
+    void _stop_sensors();
+    void _send_motion();
 
   private:
     GAMEPAD_STATE gamepad_state, previous_state;
     std::unique_ptr<N3dsTouchscreenInput> touch_handler = nullptr;
 
+    bool motion_controls = false;
+    bool wiiu_mode = false;
+    int gamepad_mask = 1;
+    bool accel_running = false;
+    bool gyro_running = false;
     float gyro_coeff = 0;
-    // Note: This was found experimentally and may need a calibration option in
-    // settings
-    float accel_coeff = 52.0;
-    AtomicVar<bool> enable_gyro = false;
-    AtomicVar<bool> enable_accel = false;
+    GyroDriftFilter drift_filter;
+    u64 last_motion_tick = 0;
     bool use_triggers_for_mouse = false;
     bool menu_active = false;
 

@@ -126,6 +126,20 @@ class N3dsRendererDualScreenStretch : public IN3dsRenderer {
     N3dsRendererBottom bottom_renderer;
 };
 
+class N3dsRendererWiiU : public IN3dsRenderer {
+  public:
+    N3dsRendererWiiU(int dest_width, int dest_height, int src_width,
+                     int src_height, int px_size);
+    ~N3dsRendererWiiU() = default;
+    void write_px_to_framebuffer(uint8_t *source) override;
+    void set_perf_decode_ticks(u64 ticks) override;
+
+  private:
+    int source_offset;
+    N3dsRendererTop top_renderer;
+    N3dsRendererBottom bottom_renderer;
+};
+
 class N3dsRendererDualScreenMirror : public IN3dsRenderer {
   public:
     N3dsRendererDualScreenMirror(int dest_width, int dest_height, int src_width,

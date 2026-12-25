@@ -30,7 +30,7 @@ static const int button_size_x = 160;
 static std::map<int, std::map<int, N3dsTouchType>> button_map{
     {0, {{0, N3dsTouchType::GAMEPAD}, {1, N3dsTouchType::MOUSEPAD}}},
     {1, {{0, N3dsTouchType::KEYBOARD}, {1, N3dsTouchType::ABSOLUTE_TOUCH}}},
-    {2, {{0, N3dsTouchType::DS_TOUCH}, {1, N3dsTouchType::MAGNIFY_TOUCH}}},
+    {2, {{0, N3dsTouchType::WIIU_TOUCH}, {1, N3dsTouchType::MAGNIFY_TOUCH}}},
     {3, {{0, N3dsTouchType::DEBUG_TOUCH}, {1, N3dsTouchType::DISABLED}}},
 };
 

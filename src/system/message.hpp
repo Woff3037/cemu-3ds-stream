@@ -4,8 +4,6 @@
 
 enum MessageType {
     TOUCHSCREEN_EVENT,
-    ENABLE_ACCEL,
-    ENABLE_GYRO,
     TOUCH_STATE_CHANGED,
     KEYBOARD_STATE_CHANGED,
     EXIT_STREAM,
@@ -40,6 +38,7 @@ enum class N3dsTouchType {
     ABSOLUTE_TOUCH,
     DS_TOUCH,
     MAGNIFY_TOUCH,
+    WIIU_TOUCH,
     MENU_TOUCH,
     DEBUG_TOUCH,
 };
