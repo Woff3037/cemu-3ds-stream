@@ -23,6 +23,7 @@
 #include "system/dispatcher.hpp"
 #include "system/n3ds_connection.hpp"
 #include "system/pair_record.hpp"
+#include "system/wifi_link.hpp"
 #include "video/video.hpp"
 #include "wiiu_layout.hpp"
 
@@ -54,6 +55,8 @@
 #define SOC_BUFFERSIZE 0x100000
 
 #define MAX_INPUT_CHAR 60
+
+#define DIRECT_LINK "direct link (PC hotspot)"
 
 static u32 *SOC_buffer = NULL;
 
@@ -169,6 +172,7 @@ static std::string prompt_for_action(PSERVER_DATA server) {
 
 static std::string prompt_for_address() {
     auto address_list = list_paired_addresses();
+    address_list.insert(address_list.begin(), DIRECT_LINK);
     address_list.push_back("new");
     int idx =
         console_selection_prompt("Select a server address", address_list, 0);
@@ -357,6 +361,45 @@ static void init_3ds() {
     }
 }
 
+// Joins the PC's hotspot. Explains what to do if that is not possible.
+static bool open_direct_link() {
+    // Sockets do not survive a change of network
+    socExit();
+    auto result = wifi_link::join();
+    Result status = socInit(SOC_buffer, SOC_BUFFERSIZE);
+    if (R_FAILED(status)) {
+        printf("socInit: %08lX\n", status);
+        return false;
+    }
+
+    switch (result) {
+    case wifi_link::Result::CONNECTED:
+        printf("Connected to %s\n", wifi_link::NETWORK);
+        return true;
+    case wifi_link::Result::NOT_SAVED:
+        printf("\nThis 3DS does not know the PC's hotspot yet.\n"
+               "You only need to do this once:\n\n"
+               "1. On the PC, run: host/hotspot.sh start\n"
+               "2. On the 3DS, open System Settings,\n"
+               "   Internet Settings, Connection Settings,\n"
+               "   and add a new connection.\n"
+               "3. Pick %s and enter the password that\n"
+               "   the PC shows.\n",
+               wifi_link::NETWORK);
+        return false;
+    case wifi_link::Result::NOT_FOUND:
+        printf("\nCould not connect to %s.\n"
+               "Is the hotspot on? Check on the PC with:\n"
+               "host/hotspot.sh status\n",
+               wifi_link::NETWORK);
+        return false;
+    case wifi_link::Result::CANCELLED:
+        break;
+    }
+    printf("Cancelled\n");
+    return false;
+}
+
 static int prompt_for_app_id(PSERVER_DATA server) {
     PAPP_LIST list = NULL;
     if (gs_applist(server, &list) != GS_OK) {
@@ -371,6 +414,10 @@ static int prompt_for_app_id(PSERVER_DATA server) {
         app_names.push_back(std::string(list->name));
         app_ids.push_back(list->id);
         list = list->next;
+    }
+
+    if (app_ids.size() == 1) {
+        return app_ids[0];
     }
 
     int id_idx = console_selection_prompt("Select an app", app_names, 0);
@@ -499,6 +546,13 @@ static void stream(PSERVER_DATA server, PCONFIGURATION config, int appId,
     }
 }
 
+static void remember_address(CONFIGURATION *config) {
+    // The direct link has its own menu entry
+    if (strcmp(config->address, wifi_link::PC_ADDRESS) != 0) {
+        add_pair_address(config->address, config->port);
+    }
+}
+
 static int init_server(CONFIGURATION *config, SERVER_DATA *server) {
     printf("Connecting to %s:%d...\n", config->address, config->port);
     gs_cleanup();
@@ -529,7 +583,7 @@ static int init_server(CONFIGURATION *config, SERVER_DATA *server) {
            server->serverInfo.serverCodecModeSupport);
 
     if (server->paired) {
-        add_pair_address(config->address, config->port);
+        remember_address(config);
     } else {
         remove_pair_address(config->address, config->port);
     }
@@ -586,7 +640,7 @@ static void action_pair(CONFIGURATION *config, SERVER_DATA *server) {
         gfxSwapBuffers();
         gfxFlushBuffers();
         gspWaitForVBlank();
-        add_pair_address(config->address, config->port);
+        remember_address(config);
     }
 
     // Revert to default HTTP timeout
@@ -619,6 +673,14 @@ int main_loop(int argc, char *argv[]) {
         if (address_string.empty()) {
             continue;
         }
+        bool direct_link = address_string == DIRECT_LINK;
+        if (direct_link) {
+            if (!open_direct_link()) {
+                wait_for_button();
+                continue;
+            }
+            address_string = std::string(wifi_link::PC_ADDRESS) + ":47989";
+        }
         // Split address and port (if specified)
         uint32_t port_delim_pos = address_string.find(':');
         if (port_delim_pos != std::string::npos) {
@@ -631,6 +693,11 @@ int main_loop(int argc, char *argv[]) {
         SERVER_DATA server;
         if (init_server(&config, &server)) {
             wait_for_button();
+            continue;
+        }
+        if (direct_link && server.paired) {
+            // Like a GamePad: straight to the game
+            action_stream(&config, &server);
             continue;
         }
 

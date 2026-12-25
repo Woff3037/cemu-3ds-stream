@@ -1,6 +1,8 @@
 #include "../src/input/motion.hpp"
+#include "../src/system/wifi_link.hpp"
 #include "../src/wiiu_layout.hpp"
 #include <cstdio>
+#include <vector>
 
 static int failures = 0;
 static void check(bool ok, const char *what) {
@@ -11,7 +13,83 @@ static bool near(float a, float b, float tolerance) {
     return std::fabs(a - b) <= tolerance;
 }
 
+// A console with up to three saved networks
+struct FakeWifi {
+    std::vector<std::string> slots;
+    std::vector<std::string> in_range;
+    int first_bit = 0; // which bit the console uses for the first slot
+    std::string network = "";
+    bool cancel = false;
+    int attempts = 0, disconnects = 0;
+
+    std::string current() { return network; }
+    std::string saved(int i) { return i < (int)slots.size() ? slots[i] : ""; }
+    void disconnect() {
+        network = "";
+        disconnects++;
+    }
+    wifi_link::Attempt connect(unsigned mask) {
+        attempts++;
+        if (cancel) {
+            return wifi_link::Attempt::CANCELLED;
+        }
+        for (size_t i = 0; network.empty() && i < slots.size(); i++) {
+            for (auto &name : in_range) {
+                if ((mask >> (i + first_bit) & 1) && name == slots[i]) {
+                    network = name;
+                }
+            }
+        }
+        return network.empty() ? wifi_link::Attempt::TIMED_OUT
+                               : wifi_link::Attempt::FINISHED;
+    }
+};
+
+static void test_wifi_link() {
+    using wifi_link::join;
+    using wifi_link::Result;
+    const std::string pc = wifi_link::NETWORK;
+
+    FakeWifi there{{"Home", pc}, {"Home", pc}};
+    there.network = pc;
+    check(join(there) == Result::CONNECTED && there.attempts == 0,
+          "link: nothing to do when already connected");
+
+    bool all = true;
+    for (int first_bit : {0, 1}) {
+        for (int slot = 0; slot < 3; slot++) {
+            FakeWifi wifi{{"Home", "Work", "Cafe"}, {"Home", "Work", "Cafe", pc}};
+            wifi.slots[slot] = pc;
+            wifi.first_bit = first_bit;
+            wifi.network = slot == 0 ? "Work" : "Home";
+            all &= join(wifi) == Result::CONNECTED && wifi.network == pc;
+        }
+    }
+    check(all, "link: leaves another network, for any slot and numbering");
+
+    FakeWifi offline{{"Home", pc}, {pc}};
+    check(join(offline) == Result::CONNECTED && offline.disconnects == 0,
+          "link: does not restart the radio when offline");
+
+    FakeWifi unknown{{"Home"}, {"Home", pc}};
+    unknown.network = "Home";
+    check(join(unknown) == Result::NOT_SAVED && unknown.network == "Home",
+          "link: stays on the old network when the hotspot is not saved");
+
+    FakeWifi off{{"Home", pc}, {"Home"}};
+    off.network = "Home";
+    check(join(off) == Result::NOT_FOUND && off.attempts == 3,
+          "link: gives up when the hotspot is off");
+
+    FakeWifi cancelled{{"Home", pc}, {"Home", pc}};
+    cancelled.cancel = true;
+    check(join(cancelled) == Result::CANCELLED && cancelled.attempts == 1,
+          "link: B cancels at once");
+}
+
 int main() {
+    test_wifi_link();
+
     // --- touch
     auto top_left = wiiu::touch_to_stick(0, wiiu::PAD_Y);
     auto bottom_right =

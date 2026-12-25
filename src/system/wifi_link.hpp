@@ -1,0 +1,64 @@
+/*
+ * Joins the hotspot that host/hotspot.sh opens on the PC, so that the console
+ * talks to the PC directly, like a Wii U GamePad.
+ *
+ * The decisions are in join(), without 3DS headers, so that tests/ can check
+ * them on a PC. wifi_link.cpp has the part that controls the console.
+ *
+ * Distributed under the terms of the GNU GPL v3 or later, like the rest of
+ * this project.
+ */
+#pragma once
+
+#include <string>
+
+namespace wifi_link {
+
+// Both must match host/hotspot.sh
+constexpr char NETWORK[] = "Cemu3DS";
+constexpr char PC_ADDRESS[] = "10.42.73.1";
+
+constexpr int SAVED_CONNECTIONS = 3;
+
+enum class Result { CONNECTED, NOT_SAVED, NOT_FOUND, CANCELLED };
+enum class Attempt { FINISHED, TIMED_OUT, CANCELLED };
+
+// Wifi needs:
+//   std::string current()          name of the network in use, or ""
+//   std::string saved(int i)       name of saved connection i, or ""
+//   void disconnect()              leaves the network in use
+//   Attempt connect(unsigned mask) joins one of the allowed connections
+template <class Wifi> Result join(Wifi &wifi) {
+    if (wifi.current() == NETWORK) {
+        return Result::CONNECTED;
+    }
+
+    int slot = 0;
+    while (slot < SAVED_CONNECTIONS && wifi.saved(slot) != NETWORK) {
+        slot++;
+    }
+    if (slot == SAVED_CONNECTIONS) {
+        return Result::NOT_SAVED;
+    }
+
+    // Luma3DS counts the first saved connection as bit 0, libctru as bit 1.
+    // Try both, and only trust the name of the network we end up on.
+    for (int bit : {slot, slot + 1, slot}) {
+        // The console stays on a network it is already using.
+        if (!wifi.current().empty()) {
+            wifi.disconnect();
+        }
+        if (wifi.connect(1u << bit) == Attempt::CANCELLED) {
+            return Result::CANCELLED;
+        }
+        if (wifi.current() == NETWORK) {
+            return Result::CONNECTED;
+        }
+    }
+    return Result::NOT_FOUND;
+}
+
+// The same with the console's real Wi-Fi. B cancels. Close all sockets first.
+Result join();
+
+} // namespace wifi_link
