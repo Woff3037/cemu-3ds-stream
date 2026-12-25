@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- First-run Cemu settings: GamePad window open, Vulkan, no pop-ups. Only used if Cemu has no settings yet. -->
+<!-- First-run Cemu settings: GamePad window open, Vulkan, TV sound on, no pop-ups. Only used if Cemu has no settings yet. -->
 <content>
     <use_discord_presence>false</use_discord_presence>
     <check_update>false</check_update>
@@ -10,4 +10,9 @@
         <VSync>0</VSync>
         <FullscreenScaling>0</FullscreenScaling>
     </Graphic>
+    <Audio>
+        <api>3</api>
+        <TVVolume>100</TVVolume>
+        <TVDevice>default</TVDevice>
+    </Audio>
 </content>

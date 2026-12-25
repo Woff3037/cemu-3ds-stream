@@ -47,9 +47,18 @@ wlr-randr --output HEADLESS-1 --custom-mode 800x960@60 --scale 1
 echo "$WAYLAND_DISPLAY" > "$run/display"
 helpers=()
 trap 'kill "${helpers[@]}" 2>/dev/null || true' EXIT
+# Everything below uses this sound server, even if it fails to start: Sunshine must never
+# reroute the PC's own sound.
+export PULSE_SERVER=unix:$run/sound/native
+rm -f "$run/sound.out"
+"$here/sound.sh" "$run/sound" > "$run/sound.out" 2>&1 &
+helpers+=($!)
+for _ in {1..80}; do grep -qs '^sound: ready' "$run/sound.out" && break; sleep 0.1; done
+grep -qs '^sound: ready' "$run/sound.out" || echo "No sound, see $run/sound.out" >&2
 if (( sunshine )); then
   conf=$state/sunshine.conf
   [[ -f $conf ]] || sed "s|@STATE@|$state|g; s|@GPU@|$gpu|" "$here/sunshine.conf.in" > "$conf"
+  sed -i 's/^stream_audio = disabled$/stream_audio = enabled/' "$conf"  # from before we had sound
   [[ -f $state/apps.json ]] || cp "$here/apps.json" "$state/apps.json"
   "$here/run_sunshine.sh" "$conf" > "$run/sunshine.out" 2>&1 &
   helpers+=($!)
@@ -58,6 +67,10 @@ fi
 helpers+=($!)
 cemu_conf=$HOME/.var/app/info.cemu.Cemu/config/Cemu
 [[ -f $cemu_conf/settings.xml ]] || { mkdir -p "$cemu_conf"; cp "$here/cemu-settings.xml" "$cemu_conf/settings.xml"; }
+# Cemu is silent until an output is chosen. 3 is Cubeb, the only sound system it has on Linux.
+grep -qE '<TVDevice>[^<]' "$cemu_conf/settings.xml" || sed -i -E '/<Audio>/,/<\/Audio>/{
+  s|<api>[^<]*</api>|<api>3</api>|; s|<TVVolume>[^<]*</TVVolume>|<TVVolume>100</TVVolume>|
+  s#<TVDevice/>|<TVDevice></TVDevice>#<TVDevice>default</TVDevice>#}' "$cemu_conf/settings.xml"
 pad=$cemu_conf/controllerProfiles/controller0.xml
 [[ -f $pad ]] || { mkdir -p "${pad%/*}"; cp "$here/cemu-controller0.xml" "$pad"; }
 flatpak run --user --env=GDK_BACKEND=wayland info.cemu.Cemu "$@" > "$run/cemu.out" 2>&1
