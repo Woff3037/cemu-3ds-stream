@@ -1,38 +1,30 @@
 ---
 name: Bug report
-about: Create a report to help us improve
+about: Tell us what doesn't work
 title: ''
 labels: bug
 assignees: ''
 
 ---
 
-**Describe the bug**
-A clear and concise description of what the bug is.
+**What happens?**
 
-**To Reproduce**
-Steps to reproduce the behavior:
-1. Go to '...'
-2. Click on '....'
-3. Scroll down to '....'
-4. See error
 
-**Expected behavior**
-A clear and concise description of what you expected to happen.
+**What did you expect instead?**
 
-**Screenshots**
-If applicable, add screenshots to help explain your problem.
 
-**Desktop (please complete the following information):**
- - OS: [e.g. iOS]
- - Browser [e.g. chrome, safari]
- - Version [e.g. 22]
+**How can we make it happen too?**
+1. 
+2. 
 
-**Smartphone (please complete the following information):**
- - Device: [e.g. iPhone6]
- - OS: [e.g. iOS8.1]
- - Browser [e.g. stock browser, safari]
- - Version [e.g. 22]
+**Your setup**
+ - 3DS model: [e.g. New 3DS XL]
+ - Connection: [direct link, your own Wi-Fi or a phone]
+ - Linux distribution and desktop: [e.g. Fedora 45 with GNOME]
+ - Graphics card:
+ - Sunshine version:
+ - Cemu version:
+ - Date of the app's build:
 
-**Additional context**
-Add any other context about the problem here.
+**Pictures or logs**
+The README says where the logs are. They can contain network addresses and folder names, so read them before you post them.
