@@ -80,8 +80,8 @@ class SoftVideoDecoder : public VideoDecoderBase {
                                          int height, int px_size);
 
   private:
-    void *ffmpeg_buffer;
-    size_t ffmpeg_buffer_size;
+    void *ffmpeg_buffer = NULL;
+    size_t ffmpeg_buffer_size = 0;
     u8 *rgb_img_buffer;
 };
 
