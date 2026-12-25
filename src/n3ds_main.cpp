@@ -18,6 +18,7 @@
  */
 
 #include "audio/audio.h"
+#include "audio/microphone.hpp"
 #include "config.hpp"
 #include "input/n3ds_input.hpp"
 #include "system/dispatcher.hpp"
@@ -582,7 +583,11 @@ static void stream(PSERVER_DATA server, PCONFIGURATION config, int appId,
     }
 
     printf("Connected!\n");
+    if (config->wiiu_mode) {
+        microphone::start(config->address, config->port);
+    }
     stream_loop(config, connection_listener, input_handler);
+    microphone::stop();
 
     LiStopConnection();
     N3dsConnectionListener::destroy_instance();

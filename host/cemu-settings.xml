@@ -14,5 +14,7 @@
         <api>3</api>
         <TVVolume>100</TVVolume>
         <TVDevice>default</TVDevice>
+        <InputVolume>100</InputVolume>
+        <InputDevice>default</InputDevice>
     </Audio>
 </content>

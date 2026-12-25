@@ -5,7 +5,9 @@
 #include <coreinit/thread.h>
 #include <coreinit/time.h>
 #include <malloc.h>
+#include <mic/mic.h>
 #include <stdio.h>
+#include <sndcore2/core.h>
 #include <stdlib.h>
 #include <vpad/input.h>
 #include <whb/proc.h>
@@ -45,6 +47,16 @@ int main(void) {
     const OSTime period = OSSecondsToTicks(1) / 60;
     char line[96];
 
+    // The microphone, X switches it on and off. Cemu only runs it together with sound output.
+    AXInit();
+    enum { MIC_SAMPLES = 0x2800 };
+    int16_t *sound = memalign(0x40, MIC_SAMPLES * sizeof(int16_t));
+    MICWorkMemory mic_memory = {MIC_SAMPLES, sound};
+    MICError mic_error = MIC_ERROR_OK;
+    MICHandle mic = MICInit(MIC_INSTANCE_0, 0, &mic_memory, &mic_error);
+    int mic_on = mic_error == MIC_ERROR_OK && MICOpen(mic) == MIC_ERROR_OK;
+    int mic_level = 0, mic_peak = 0;
+
     while (WHBProcIsRunning()) {
         // OSScreen does not wait for vsync, so pace to 60 fps ourselves.
         OSTime now = OSGetTime();
@@ -66,10 +78,28 @@ int main(void) {
             last_y = touch.y;
         }
         was_touched = touch.touched;
+        if (mic_error == MIC_ERROR_OK && (v.trigger & VPAD_BUTTON_X)) {
+            if (mic_on)
+                MICClose(mic);
+            else
+                MICOpen(mic);
+            mic_on = !mic_on;
+        }
+        MICStatus heard = {0};
+        if (mic_on && MICGetStatus(mic, &heard) == MIC_ERROR_OK) {
+            for (int i = 0; i < heard.availableData; i++) {
+                int level = abs(sound[(heard.bufferPos + i) % MIC_SAMPLES]);
+                if (level > mic_peak)
+                    mic_peak = level;
+            }
+            MICSetDataConsumed(mic, heard.availableData);
+        }
         frame++;
         count++;
         if (OSGetTime() - mark >= (OSTime)OSSecondsToTicks(1)) {
             fps = count;
+            mic_level = mic_peak * 100 / 32768;
+            mic_peak = 0;
             count = 0;
             mark = OSGetTime();
         }
@@ -97,6 +127,8 @@ int main(void) {
         OSScreenPutFontEx(SCREEN_DRC, 2, 10, line);
         snprintf(line, sizeof line, "touches %u  jumps %u  last %d %d", touches, jumps, last_x, last_y);
         OSScreenPutFontEx(SCREEN_DRC, 2, 12, line);
+        snprintf(line, sizeof line, "microphone %s %3d %%", mic_on ? "ON " : "off", mic_level);
+        OSScreenPutFontEx(SCREEN_DRC, 2, 14, line);
         if (touch.touched) {
             int x = touch.x * 854 / 1280, y = touch.y * 480 / 720;
             if (x > 12 && x < 842 && y > 12 && y < 468)

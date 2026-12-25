@@ -15,7 +15,7 @@ ap=cemu3ds0
 # The app has these two built in (src/system/wifi_link.hpp).
 ssid=Cemu3DS
 address=10.42.73.1
-ports=(47984/tcp 47989/tcp 48010/tcp 47998-48000/udp)
+ports=(47984/tcp 47989/tcp 48010/tcp 47998-48000/udp 48002/udp)
 run=/run/cemu3ds
 nm_conf=/run/NetworkManager/conf.d/cemu3ds.conf
 

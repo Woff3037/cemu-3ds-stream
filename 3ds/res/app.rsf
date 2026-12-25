@@ -201,6 +201,7 @@ AccessControlInfo:
    - hid:USER
    - http:C
    - mcu::HWC
+   - mic:u
    - mvd:STD
    - ndm:u
    - nwm::EXT

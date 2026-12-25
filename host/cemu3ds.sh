@@ -85,12 +85,19 @@ if (( sunshine )); then
 fi
 "$here/touch_bridge.py" "$WAYLAND_DISPLAY" > "$run/touch.out" 2>&1 &
 helpers+=($!)
+port=$(sed -n 's/^port *= *//p' "$state/sunshine.conf" 2>/dev/null) || true
+"$here/mic_bridge.py" $(( ${port:-47989} + 13 )) > "$run/mic.out" 2>&1 &
+helpers+=($!)
 cemu_conf=$HOME/.var/app/info.cemu.Cemu/config/Cemu
 [[ -f $cemu_conf/settings.xml ]] || { mkdir -p "$cemu_conf"; cp "$here/cemu-settings.xml" "$cemu_conf/settings.xml"; }
 # Cemu is silent until an output is chosen. 3 is Cubeb, the only sound system it has on Linux.
 grep -qE '<TVDevice>[^<]' "$cemu_conf/settings.xml" || sed -i -E '/<Audio>/,/<\/Audio>/{
   s|<api>[^<]*</api>|<api>3</api>|; s|<TVVolume>[^<]*</TVVolume>|<TVVolume>100</TVVolume>|
   s#<TVDevice/>|<TVDevice></TVDevice>#<TVDevice>default</TVDevice>#}' "$cemu_conf/settings.xml"
+# The same goes for the microphone.
+grep -qE '<InputDevice>[^<]' "$cemu_conf/settings.xml" || sed -i -E '/<Audio>/,/<\/Audio>/{
+  s|<InputVolume>[^<]*</InputVolume>|<InputVolume>100</InputVolume>|
+  s#<InputDevice/>|<InputDevice></InputDevice>#<InputDevice>default</InputDevice>#}' "$cemu_conf/settings.xml"
 pad=$cemu_conf/controllerProfiles/controller0.xml
 [[ -f $pad ]] || { mkdir -p "${pad%/*}"; cp "$here/cemu-controller0.xml" "$pad"; }
 

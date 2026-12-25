@@ -12,4 +12,6 @@ for value in NETWORK:ssid PC_ADDRESS:address; do
   host=$(sed -n "s/^${value#*:}=//p" ../host/hotspot.sh)
   [[ -n $app && $app == "$host" ]] || { echo "FAIL  ${value%:*} differs: '$app' and '$host'"; exit 1; }
 done
+mic=$(sed -n 's/^constexpr int PORT = \([0-9]*\);/\1/p' ../src/audio/microphone.hpp)
+grep -q "^PORT = $mic " ../host/mic_bridge.py && grep -q "^ports=.* $mic/udp" ../host/hotspot.sh || { echo "FAIL  microphone port differs"; exit 1; }
 echo "PASS  hotspot script and app agree"
