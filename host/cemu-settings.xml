@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- First-run Cemu settings: GamePad window open, Vulkan, no pop-ups. Only used if Cemu has no settings yet. -->
+<content>
+    <use_discord_presence>false</use_discord_presence>
+    <check_update>false</check_update>
+    <gp_download>true</gp_download>
+    <open_pad>true</open_pad>
+    <Graphic>
+        <api>1</api>
+        <VSync>0</VSync>
+        <FullscreenScaling>0</FullscreenScaling>
+    </Graphic>
+</content>

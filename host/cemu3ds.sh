@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Runs Cemu on a hidden desktop (TV above, GamePad below) and streams it with a private Sunshine instance.
+# Usage: cemu3ds.sh [--no-sunshine] [-- cemu arguments, e.g. -g /path/to/game]
+#        cemu3ds.sh stop
+set -euo pipefail
+
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+state=${CEMU3DS_STATE:-$HOME/.config/cemu-3ds-stream}
+run=${XDG_RUNTIME_DIR:?}/cemu-3ds-stream
+gpu=${CEMU3DS_GPU:-/dev/dri/renderD128}
+menu_h=${CEMU3DS_MENU_H:-26}
+if [[ ${1:-} == stop ]]; then
+  # Every process of a session inherits the lock, so a free lock means all of them are gone.
+  free() { [[ ! -e $run/lock ]] || flock -w "$1" "$run/lock" true; }
+  if free 0; then echo "cemu3ds is not running"; exit 0; fi
+  pid=$(cat "$run/pid" 2>/dev/null || true)
+  [[ -n $pid && $(cat "/proc/$pid/comm" 2>/dev/null) == labwc ]] && kill "$pid"
+  # Cemu can hang if its display disappears while it is starting, so end leftovers too.
+  for sig in TERM KILL; do free 4 && break; fuser -s -k "-$sig" "$run/lock" || true; done
+  free 2 || { echo "could not stop everything" >&2; exit 1; }
+  rm -f "$run/pid" "$run/display"; echo "stopped"; exit 0
+fi
+sunshine=1
+[[ ${1:-} == --no-sunshine ]] && { sunshine=0; shift; }
+[[ ${1:-} == -- ]] && shift
+
+if [[ ${CEMU3DS_INNER:-} != 1 ]]; then
+  mkdir -p "$state" "$run/labwc"; chmod 700 "$state"
+  exec 9>"$run/lock"; flock -n 9 || { echo "cemu3ds is already running" >&2; exit 1; }
+  if (( sunshine )) && ss -lntH 'sport = :47989' | grep -q .; then
+    echo "Port 47989 is in use: another Sunshine is running. Stop it first." >&2; exit 1
+  fi
+  sed -e "s/@MENU_H@/$menu_h/" -e "s/@TV_H@/$((480 + menu_h))/" "$here/labwc/rc.xml" > "$run/labwc/rc.xml"
+  args=(); (( sunshine )) || args+=(--no-sunshine)
+  printf -v inner '%q ' env CEMU3DS_INNER=1 "$here/cemu3ds.sh" "${args[@]}" -- "$@"
+  echo $$ > "$run/pid"
+  # Headless backend only: no real monitors, no real mouse or keyboard, and the login
+  # session's environment is left untouched.
+  exec env -u DISPLAY -u WAYLAND_DISPLAY \
+    WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 \
+    WLR_RENDER_DRM_DEVICE="$gpu" LABWC_UPDATE_ACTIVATION_ENV=0 \
+    labwc -C "$run/labwc" -S "$inner"
+fi
+
+# From here on we are inside the hidden desktop.
+wlr-randr --output HEADLESS-1 --custom-mode 800x960@60 --scale 1
+echo "$WAYLAND_DISPLAY" > "$run/display"
+helpers=()
+trap 'kill "${helpers[@]}" 2>/dev/null || true' EXIT
+if (( sunshine )); then
+  conf=$state/sunshine.conf
+  [[ -f $conf ]] || sed "s|@STATE@|$state|g; s|@GPU@|$gpu|" "$here/sunshine.conf.in" > "$conf"
+  [[ -f $state/apps.json ]] || cp "$here/apps.json" "$state/apps.json"
+  sunshine "$conf" > "$run/sunshine.out" 2>&1 &
+  helpers+=($!)
+fi
+"$here/touch_bridge.py" > "$run/touch.out" 2>&1 &
+helpers+=($!)
+cemu_conf=$HOME/.var/app/info.cemu.Cemu/config/Cemu
+[[ -f $cemu_conf/settings.xml ]] || { mkdir -p "$cemu_conf"; cp "$here/cemu-settings.xml" "$cemu_conf/settings.xml"; }
+pad=$cemu_conf/controllerProfiles/controller0.xml
+[[ -f $pad ]] || { mkdir -p "${pad%/*}"; cp "$here/cemu-controller0.xml" "$pad"; }
+flatpak run --user --env=GDK_BACKEND=wayland info.cemu.Cemu "$@" > "$run/cemu.out" 2>&1

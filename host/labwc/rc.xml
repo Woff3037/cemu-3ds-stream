@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<!-- Hidden desktop, drawn at twice the 400x480 stream size so the shrunken picture stays sharp.
+     Top half: TV window. Bottom half: GamePad window, 640x360 and centered, which becomes
+     exactly 320x180 on the 3DS touch screen. The 3DS app and the touch mapping rely on this. -->
+<labwc_config>
+  <core><decoration>server</decoration><gap>0</gap></core>
+  <placement><policy>cascade</policy></placement>
+  <windowRules>
+    <!-- Cemu's menu bar cannot be hidden in a window, so the TV window is taller and
+         starts above the screen edge. The launcher fills in the menu height. -->
+    <windowRule title="Cemu*" type="normal" serverDecoration="no">
+      <action name="SetDecorations" decorations="none" forceSSD="yes"/>
+      <action name="ResizeTo" width="800" height="@TV_H@"/>
+      <action name="MoveTo" x="0" y="-@MENU_H@"/>
+    </windowRule>
+    <windowRule title="GamePad View*" serverDecoration="no">
+      <action name="SetDecorations" decorations="none" forceSSD="yes"/>
+      <action name="ResizeTo" width="640" height="360"/>
+      <action name="MoveTo" x="80" y="540"/>
+      <action name="ToggleAlwaysOnTop"/>
+      <action name="WarpCursor" to="output" x="-1" y="-1"/>
+      <action name="HideCursor"/>
+    </windowRule>
+  </windowRules>
+</labwc_config>

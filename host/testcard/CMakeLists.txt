@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.13)
+project(testcard C)
+include("${DEVKITPRO}/wut/share/wut.cmake" REQUIRED)
+add_executable(testcard main.c)
+target_compile_options(testcard PRIVATE -O2 -Wall)
+wut_create_rpx(testcard)
