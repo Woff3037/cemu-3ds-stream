@@ -4,6 +4,10 @@
 The 3DS app sends the touch position as the left stick of a second gamepad (A = touching),
 because gamepads, unlike touchpads, never move this PC's mouse pointer. This script reads
 that gamepad and offers the touches to Cemu over the DSU protocol, on localhost only.
+
+The pop-up keyboard that games open to ask for a name is drawn by Cemu itself, and that only
+listens to a mouse. So every touch also starts with a short mouse click on the hidden desktop,
+whose name (WAYLAND_DISPLAY) is the only argument. Without it, there is no mouse.
 """
 import binascii, fcntl, glob, os, re, select, socket, struct, sys, time
 
@@ -13,6 +17,9 @@ TOUCH_PAD = re.compile(r"sunshine-gamepad-[1-9]\d*$")
 EVENT = struct.Struct("llHHi")
 EV_SYN, EV_KEY, EV_ABS, BTN_A = 0, 1, 3, 0x130
 SEND_EVERY, CLIENT_TIMEOUT = 0.008, 5.0
+# Two pictures of a 30 fps game, or Cemu's keyboard may miss the click. Cemu takes a click for a
+# touch when there is no real one, so the touch has to last a little longer than the click.
+CLICK, AFTER_CLICK = 0.07, 0.03
 MAC = b"\x02CEMU3"
 VERSION, INFO, DATA = 0x100000, 0x100001, 0x100002
 
@@ -107,18 +114,115 @@ class TouchPad:
                 self.touch = (*pos, self.raw["down"])
 
 
+class Mouse:
+    """Clicks on the hidden desktop's GamePad window, in plain Wayland protocol."""
+    DESKTOP, WINDOW = (800, 960), (80, 540, 640, 360)  # as in labwc/rc.xml
+    LEFT_BUTTON = 0x110
+
+    def __init__(self, display):
+        self.down, self.sock = False, None
+        if not display:
+            return
+        self.path = os.path.join(os.environ["XDG_RUNTIME_DIR"], display)
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(3)
+        try:
+            self.sock.connect(self.path)
+            self.send(1, 1, struct.pack("<I", 2))   # list what the desktop offers
+            self.send(1, 0, struct.pack("<I", 3))   # and say when that list ends
+            name = self.find(b"zwlr_virtual_pointer_manager_v1")
+            text = b"zwlr_virtual_pointer_manager_v1\0"
+            self.send(2, 0, struct.pack("<II", name, len(text)) + text + struct.pack("<II", 1, 4))
+            self.send(4, 0, struct.pack("<II", 0, 5))
+            self.sock.setblocking(False)
+            print("mouse ready", flush=True)
+        except (OSError, LookupError) as err:
+            self.fail(err)
+
+    def fail(self, err):
+        print(f"no mouse, so no pop-up keyboard: {err}", file=sys.stderr, flush=True)
+        self.sock.close()
+        self.sock, self.down = None, False
+
+    def send(self, target, request, body=b""):
+        self.sock.sendall(struct.pack("<II", target, (len(body) + 8) << 16 | request) + body)
+
+    def find(self, wanted):
+        data = b""
+        while True:
+            while len(data) >= 8 and len(data) >= (size := struct.unpack_from("<I", data, 4)[0] >> 16):
+                target, event = struct.unpack_from("<IH", data)
+                if target == 2 and event == 0:
+                    name, length = struct.unpack_from("<II", data, 8)
+                    if data[16:16 + length - 1] == wanted:
+                        return name
+                elif target == 3:
+                    raise LookupError("the desktop does not support it")
+                data = data[size:]
+            more = self.sock.recv(4096)
+            if not more:
+                raise LookupError("the desktop closed the connection")
+            data += more
+
+    def button(self, down):
+        self.send(5, 2, struct.pack("<III", self.now(), self.LEFT_BUTTON, int(down)))
+        self.send(5, 4)
+        self.down = down
+
+    def press(self, x, y):
+        try:
+            left, top, width, height = self.WINDOW
+            self.move(left + x * (width - 1), top + y * (height - 1))
+            self.button(True)
+        except OSError as err:
+            self.fail(err)
+
+    def release(self):
+        try:
+            self.button(False)
+            self.move(*self.DESKTOP)  # out of the picture
+        except OSError as err:
+            self.fail(err)
+
+    def read(self):
+        """Nothing in here matters, except that the desktop is gone."""
+        try:
+            if self.sock.recv(4096):
+                return
+        except BlockingIOError:
+            return
+        except OSError:
+            pass
+        time.sleep(1)
+        try:
+            socket.socket(socket.AF_UNIX).connect(self.path)
+        except OSError:
+            sys.exit()
+        self.fail("the desktop closed the connection")
+
+    def now(self):
+        return time.monotonic_ns() // 1_000_000 & 0xFFFFFFFF
+
+    def move(self, x, y):
+        self.send(5, 1, struct.pack("<5I", self.now(), round(x * 10), round(y * 10), *(10 * n for n in self.DESKTOP)))
+        self.send(5, 4)
+
+
 def main():
+    mouse = Mouse(sys.argv[1] if len(sys.argv) > 1 else None)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(("127.0.0.1", PORT))
     pad, clients, counter, next_send = TouchPad(), {}, 0, 0.0
+    touch, clicked = pad.touch, 0.0
     while True:
         pad.find()
-        fds = [sock] + ([pad.fd] if pad.fd is not None else [])
-        wait = max(0.0, next_send - time.monotonic()) if clients else 0.25
+        fds = [sock] + ([pad.fd] if pad.fd is not None else []) + ([mouse.sock] if mouse.sock else [])
+        wait = max(0.0, next_send - time.monotonic()) if clients else 0.01 if mouse.down else 0.25
         ready = select.select(fds, [], [], wait)[0]
-        before = pad.touch
         if pad.fd is not None and pad.fd in ready:
             pad.read()
+        if mouse.sock in ready:
+            mouse.read()
         if sock in ready:
             try:
                 raw, addr = sock.recvfrom(256)
@@ -133,14 +237,21 @@ def main():
                     sock.sendto(packet(INFO, pad_info(slot)), addr)
             elif kind == DATA:
                 clients[addr] = time.monotonic()
+        now, before = time.monotonic(), touch
+        if pad.touch[2] and not before[2] and mouse.sock:
+            mouse.press(*pad.touch[:2])
+            clicked = now
+        if mouse.down and now - clicked >= CLICK:
+            mouse.release()
+        if pad.touch[2] or now - clicked >= CLICK + AFTER_CLICK:
+            touch = pad.touch
         # Send steadily, and at once when a touch starts or ends.
-        now = time.monotonic()
-        if clients and (now >= next_send or pad.touch[2] != before[2]):
+        if clients and (now >= next_send or touch[2] != before[2]):
             next_send = now + SEND_EVERY
             counter += 1
             clients = {a: t for a, t in clients.items() if now - t < CLIENT_TIMEOUT}
             for addr in clients:
-                sock.sendto(packet(DATA, pad_data(counter, pad.touch)), addr)
+                sock.sendto(packet(DATA, pad_data(counter, touch)), addr)
 
 
 if __name__ == "__main__":

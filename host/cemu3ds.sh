@@ -32,6 +32,17 @@ if [[ ${CEMU3DS_INNER:-} != 1 ]]; then
     echo "Port 47989 is in use: another Sunshine is running. Stop it first." >&2; exit 1
   fi
   sed -e "s/@MENU_H@/$menu_h/" -e "s/@TV_H@/$((480 + menu_h))/" "$here/labwc/rc.xml" > "$run/labwc/rc.xml"
+  # An invisible mouse pointer: touch_bridge.py clicks with a mouse, which must not show up
+  # in the picture. Cemu takes the theme that is set on the PC, so use that name as well.
+  theme=$(gsettings get org.gnome.desktop.interface cursor-theme 2>/dev/null | tr -d "'/") || true
+  for t in default Adwaita ${theme:+"$theme"}; do
+    mkdir -p "$run/icons/$t/cursors"
+    for c in default left_ptr pointer text; do
+      printf '%b' 'Xcur\020\0\0\0\0\0\01\0\01\0\0\0' '\02\0\0375\0377\030\0\0\0\034\0\0\0' \
+        '\044\0\0\0\02\0\0375\0377\030\0\0\0\01\0\0\0' '\01\0\0\0\01\0\0\0' \
+        '\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0' > "$run/icons/$t/cursors/$c"
+    done
+  done
   args=(); (( sunshine )) || args+=(--no-sunshine)
   printf -v inner '%q ' env CEMU3DS_INNER=1 "$here/cemu3ds.sh" "${args[@]}" "${game:+$(realpath "$game")}"
   echo $$ > "$run/pid"
@@ -39,7 +50,7 @@ if [[ ${CEMU3DS_INNER:-} != 1 ]]; then
   # session's environment is left untouched.
   exec env -u DISPLAY -u WAYLAND_DISPLAY \
     WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 \
-    WLR_RENDER_DRM_DEVICE="$gpu" LABWC_UPDATE_ACTIVATION_ENV=0 \
+    XCURSOR_PATH="$run/icons" XCURSOR_THEME=default WLR_RENDER_DRM_DEVICE="$gpu" LABWC_UPDATE_ACTIVATION_ENV=0 \
     labwc -C "$run/labwc" -S "$inner"
 fi
 
@@ -64,7 +75,7 @@ if (( sunshine )); then
   "$here/run_sunshine.sh" "$conf" "$state" > "$run/sunshine.out" 2>&1 &
   helpers+=($!)
 fi
-"$here/touch_bridge.py" > "$run/touch.out" 2>&1 &
+"$here/touch_bridge.py" "$WAYLAND_DISPLAY" > "$run/touch.out" 2>&1 &
 helpers+=($!)
 cemu_conf=$HOME/.var/app/info.cemu.Cemu/config/Cemu
 [[ -f $cemu_conf/settings.xml ]] || { mkdir -p "$cemu_conf"; cp "$here/cemu-settings.xml" "$cemu_conf/settings.xml"; }
@@ -93,8 +104,8 @@ close_game() {
 }
 
 start_game() {                # $1 = file to start, or nothing for Cemu's own window
-  flatpak run --user --env=GDK_BACKEND=wayland info.cemu.Cemu ${1:+-g "$1"} \
-    > "$run/cemu.out" 2>&1 8>&- &
+  flatpak run --user --env=GDK_BACKEND=wayland --filesystem="$run/icons:ro" \
+    --env=XDG_DATA_DIRS="$run:/app/share:/usr/share:/usr/share/runtime/share" info.cemu.Cemu ${1:+-g "$1"} > "$run/cemu.out" 2>&1 8>&- &
   game_pid=$!
   current=$1
 }

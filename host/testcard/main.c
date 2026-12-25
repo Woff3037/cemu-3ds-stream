@@ -6,6 +6,7 @@
 #include <coreinit/time.h>
 #include <malloc.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <vpad/input.h>
 #include <whb/proc.h>
 
@@ -35,6 +36,9 @@ int main(void) {
 
     VPADStatus v = {0};
     VPADTouchData touch = {0};
+    // A touch that jumps further than a finger can move is a mistake in the touch path.
+    unsigned touches = 0, jumps = 0;
+    int was_touched = 0, last_x = 0, last_y = 0;
     unsigned frame = 0, fps = 0, count = 0;
     OSTime mark = OSGetTime();
     OSTime next = mark;
@@ -53,6 +57,15 @@ int main(void) {
         VPADReadError err;
         VPADRead(VPAD_CHAN_0, &v, 1, &err);
         VPADGetTPCalibratedPoint(VPAD_CHAN_0, &touch, &v.tpNormal);
+        if (touch.touched) {
+            if (!was_touched)
+                touches++;
+            else if (abs(touch.x - last_x) + abs(touch.y - last_y) > 300)
+                jumps++;
+            last_x = touch.x;
+            last_y = touch.y;
+        }
+        was_touched = touch.touched;
         frame++;
         count++;
         if (OSGetTime() - mark >= (OSTime)OSSecondsToTicks(1)) {
@@ -82,6 +95,8 @@ int main(void) {
         OSScreenPutFontEx(SCREEN_DRC, 2, 8, line);
         snprintf(line, sizeof line, "touch %s %4d %4d", touch.touched ? "ON " : "off", touch.x, touch.y);
         OSScreenPutFontEx(SCREEN_DRC, 2, 10, line);
+        snprintf(line, sizeof line, "touches %u  jumps %u  last %d %d", touches, jumps, last_x, last_y);
+        OSScreenPutFontEx(SCREEN_DRC, 2, 12, line);
         if (touch.touched) {
             int x = touch.x * 854 / 1280, y = touch.y * 480 / 720;
             if (x > 12 && x < 842 && y > 12 && y < 468)
