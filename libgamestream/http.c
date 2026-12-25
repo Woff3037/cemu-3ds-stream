@@ -86,9 +86,8 @@ int http_request(char *url, PHTTP_DATA data) {
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, connection_timeout_s);
     curl_easy_setopt(curl, CURLOPT_VERBOSE, log_level > 0 ? 1L : 0);
-#ifdef __FreeBSD__
-    curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1);
-#endif
+    // Sunshine answers nobody else until we close the connection
+    curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1L);
 
     if (log_level) {
         printf("Request %s\n", url);
