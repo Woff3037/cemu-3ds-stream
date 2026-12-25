@@ -34,6 +34,7 @@
 #include <discover.h>
 #include <http.h>
 
+#include <algorithm>
 #include <arpa/inet.h>
 #include <exception>
 #include <malloc.h>
@@ -55,6 +56,7 @@
 #define SOC_BUFFERSIZE 0x100000
 
 #define MAX_INPUT_CHAR 60
+#define MAX_MENU_ROWS 16
 
 #define DIRECT_LINK "direct link (PC hotspot)"
 
@@ -109,12 +111,18 @@ static int console_selection_prompt(std::string prompt,
             printf("Press A to confirm\n");
             printf("Press B to go back\n\n");
 
-            for (int i = 0; i < options.size(); i++) {
-                if (i == option_idx) {
-                    printf(">%s\n", options[i].c_str());
-                } else {
-                    printf("%s\n", options[i].c_str());
-                }
+            // Only as many as fit on the screen, around the selected one
+            int count = options.size();
+            int first = std::max(
+                0, std::min(option_idx - MAX_MENU_ROWS / 2,
+                            count - MAX_MENU_ROWS));
+            int last = std::min(count, first + MAX_MENU_ROWS);
+            for (int i = first; i < last; i++) {
+                printf("%s%.48s\n", i == option_idx ? ">" : "",
+                       options[i].c_str());
+            }
+            if (count > MAX_MENU_ROWS) {
+                printf("\n%d of %d\n", option_idx + 1, count);
             }
             last_option_idx = option_idx;
         }
@@ -400,31 +408,70 @@ static bool open_direct_link() {
     return false;
 }
 
-static int prompt_for_app_id(PSERVER_DATA server) {
+// Returns -1 to go back. Closes the running game if another one is picked.
+static int prompt_for_game(PCONFIGURATION config, PSERVER_DATA server) {
     PAPP_LIST list = NULL;
     if (gs_applist(server, &list) != GS_OK) {
-        printf("Can't get app list\n");
+        printf("Can't get the list of games: %s\n", gs_error);
+        wait_for_button();
         return -1;
     }
 
     std::vector<std::string> app_names;
     std::vector<int> app_ids;
     while (list != NULL) {
-        printf("%d. %s\n", list->id, list->name);
         app_names.push_back(std::string(list->name));
         app_ids.push_back(list->id);
         list = list->next;
     }
 
-    if (app_ids.size() == 1) {
-        return app_ids[0];
+    // gs_applist returns them back to front
+    std::reverse(app_names.begin(), app_names.end());
+    std::reverse(app_ids.begin(), app_ids.end());
+
+    // Sunshine forgets the running game when it restarts, but the game itself
+    // keeps running. It is the one we played last.
+    int running = server->currentGame;
+    int previous = -1;
+    for (size_t i = 0; i < app_ids.size(); i++) {
+        if (running ? app_ids[i] == running : app_names[i] == config->app) {
+            previous = i;
+        }
     }
 
-    int id_idx = console_selection_prompt("Select an app", app_names, 0);
-    if (id_idx == -1) {
-        return -1;
+    int selected = std::max(previous, 0);
+    while (true) {
+        selected = console_selection_prompt("Select a game", app_names,
+                                            selected);
+        if (selected < 0) {
+            return -1;
+        }
+        if (previous < 0 || selected == previous ||
+            console_selection_prompt("This closes " + app_names[previous] +
+                                         ".\nAnything you have not saved in "
+                                         "it is lost.\n",
+                                     {"keep playing " + app_names[previous],
+                                      "switch to " + app_names[selected]},
+                                     0) == 1) {
+            break;
+        }
+        selected = previous;
     }
-    return app_ids[id_idx];
+
+    if (running && app_ids[selected] != running) {
+        // The PC would continue the running game, whatever we ask for
+        if (gs_quit_app(server) != GS_OK) {
+            printf("Can't close the running game: %s\n", gs_error);
+            wait_for_button();
+            return -1;
+        }
+        server->currentGame = 0;
+    }
+    if (app_names[selected] != config->app) {
+        config->app = strdup(app_names[selected].c_str());
+        config_save((char *)CONFIG_FILE_PATH, config);
+    }
+    return app_ids[selected];
 }
 
 static inline void dispatch_loop(void *_unused_) {
@@ -590,12 +637,10 @@ static int init_server(CONFIGURATION *config, SERVER_DATA *server) {
     return 0;
 }
 
-static void action_stream(CONFIGURATION *config, SERVER_DATA *server) {
-    int appId = prompt_for_app_id(server);
-    if (appId == -1) {
-        return;
-    }
-
+static void start_stream(CONFIGURATION *config, SERVER_DATA *server,
+                         int appId) {
+    // Do not let Wii U mode overwrite the size in the settings
+    auto settings = config->stream;
     config->stream.supportedVideoFormats = VIDEO_FORMAT_H264;
 
     if (config->wiiu_mode) {
@@ -616,6 +661,24 @@ static void action_stream(CONFIGURATION *config, SERVER_DATA *server) {
             config->use_triggers_for_mouse, config->motion_controls);
     }
     stream(server, config, appId, input_handler);
+    config->stream = settings;
+}
+
+// Shows the PC's games, and comes back here after each stream to switch games
+static void action_stream(CONFIGURATION *config, SERVER_DATA *server) {
+    while (aptMainLoop()) {
+        int appId = prompt_for_game(config, server);
+        if (appId == -1) {
+            return;
+        }
+        start_stream(config, server, appId);
+
+        consoleClear();
+        if (init_server(config, server) || !server->paired) {
+            wait_for_button();
+            return;
+        }
+    }
 }
 
 static void action_pair(CONFIGURATION *config, SERVER_DATA *server) {
@@ -696,7 +759,7 @@ int main_loop(int argc, char *argv[]) {
             continue;
         }
         if (direct_link && server.paired) {
-            // Like a GamePad: straight to the game
+            // Like a GamePad: straight to the games
             action_stream(&config, &server);
             continue;
         }

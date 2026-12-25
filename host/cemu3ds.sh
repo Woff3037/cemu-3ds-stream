@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs Cemu on a hidden desktop (TV above, GamePad below) and streams it with a private Sunshine instance.
-# Usage: cemu3ds.sh [--no-sunshine] [-- cemu arguments, e.g. -g /path/to/game]
+# Usage: cemu3ds.sh [--no-sunshine] [game]     Without a game, it waits until one is picked on the 3DS.
 #        cemu3ds.sh stop
 set -euo pipefail
 
@@ -22,7 +22,8 @@ if [[ ${1:-} == stop ]]; then
 fi
 sunshine=1
 [[ ${1:-} == --no-sunshine ]] && { sunshine=0; shift; }
-[[ ${1:-} == -- ]] && shift
+game=${1:-}
+[[ -z $game || -f $game ]] || { echo "No such game: $game" >&2; exit 1; }
 
 if [[ ${CEMU3DS_INNER:-} != 1 ]]; then
   mkdir -p "$state" "$run/labwc"; chmod 700 "$state"
@@ -32,7 +33,7 @@ if [[ ${CEMU3DS_INNER:-} != 1 ]]; then
   fi
   sed -e "s/@MENU_H@/$menu_h/" -e "s/@TV_H@/$((480 + menu_h))/" "$here/labwc/rc.xml" > "$run/labwc/rc.xml"
   args=(); (( sunshine )) || args+=(--no-sunshine)
-  printf -v inner '%q ' env CEMU3DS_INNER=1 "$here/cemu3ds.sh" "${args[@]}" -- "$@"
+  printf -v inner '%q ' env CEMU3DS_INNER=1 "$here/cemu3ds.sh" "${args[@]}" "${game:+$(realpath "$game")}"
   echo $$ > "$run/pid"
   # Headless backend only: no real monitors, no real mouse or keyboard, and the login
   # session's environment is left untouched.
@@ -59,8 +60,8 @@ if (( sunshine )); then
   conf=$state/sunshine.conf
   [[ -f $conf ]] || sed "s|@STATE@|$state|g; s|@GPU@|$gpu|" "$here/sunshine.conf.in" > "$conf"
   sed -i 's/^stream_audio = disabled$/stream_audio = enabled/' "$conf"  # from before we had sound
-  [[ -f $state/apps.json ]] || cp "$here/apps.json" "$state/apps.json"
-  "$here/run_sunshine.sh" "$conf" > "$run/sunshine.out" 2>&1 &
+  "$here/games.py" list "$state" >/dev/null
+  "$here/run_sunshine.sh" "$conf" "$state" > "$run/sunshine.out" 2>&1 &
   helpers+=($!)
 fi
 "$here/touch_bridge.py" > "$run/touch.out" 2>&1 &
@@ -73,4 +74,39 @@ grep -qE '<TVDevice>[^<]' "$cemu_conf/settings.xml" || sed -i -E '/<Audio>/,/<\/
   s#<TVDevice/>|<TVDevice></TVDevice>#<TVDevice>default</TVDevice>#}' "$cemu_conf/settings.xml"
 pad=$cemu_conf/controllerProfiles/controller0.xml
 [[ -f $pad ]] || { mkdir -p "${pad%/*}"; cp "$here/cemu-controller0.xml" "$pad"; }
-flatpak run --user --env=GDK_BACKEND=wayland info.cemu.Cemu "$@" > "$run/cemu.out" 2>&1
+
+# From here on, run whichever game is asked for (see games.py). It keeps running when the
+# 3DS disconnects, and asking for the same game again just continues it.
+game_pid= current=
+running() { [[ -n $game_pid ]] && kill -0 "$game_pid" 2>/dev/null; }
+family() { local p; for p in $(pgrep -P "$1"); do echo "$p"; family "$p"; done; }
+
+close_game() {
+  running || return 0
+  local p all; all=$(family "$game_pid")
+  for p in $all; do
+    if [[ $(cat "/proc/$p/comm" 2>/dev/null) == cemu ]]; then kill "$p" || true; fi
+  done
+  for _ in {1..50}; do running || break; sleep 0.1; done
+  if running; then kill -9 $all "$game_pid" 2>/dev/null || true; fi
+  wait "$game_pid" 2>/dev/null || true
+}
+
+start_game() {                # $1 = file to start, or nothing for Cemu's own window
+  flatpak run --user --env=GDK_BACKEND=wayland info.cemu.Cemu ${1:+-g "$1"} \
+    > "$run/cemu.out" 2>&1 8>&- &
+  game_pid=$!
+  current=$1
+}
+
+rm -f "$run/control"; mkfifo "$run/control"
+exec 8<>"$run/control"
+trap 'close_game; kill "${helpers[@]}" 2>/dev/null || true' EXIT
+trap 'exit 0' TERM INT
+[[ -z $game ]] || start_game "$game"
+while kill -0 "$LABWC_PID" 2>/dev/null; do
+  read -r -t 1 wanted <&8 || continue
+  if running && [[ $wanted == "$current" ]]; then continue; fi
+  close_game
+  start_game "$wanted"
+done

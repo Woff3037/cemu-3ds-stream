@@ -65,7 +65,7 @@ void MenuTouchHandler::_handle_touch_hold(touchPosition touch) {
         message = std::make_shared<TouchStateChangedMsg>(touch_type);
         break;
     case (N3dsTouchType::DISABLED):
-        // Signal to exit the stream
+        // "Games": leave the stream, which leads back to the list of games
         message = std::make_shared<GenericEventMsg>(MessageType::EXIT_STREAM);
         break;
     default:
