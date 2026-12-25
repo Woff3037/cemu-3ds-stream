@@ -51,7 +51,7 @@ if (( sunshine )); then
   conf=$state/sunshine.conf
   [[ -f $conf ]] || sed "s|@STATE@|$state|g; s|@GPU@|$gpu|" "$here/sunshine.conf.in" > "$conf"
   [[ -f $state/apps.json ]] || cp "$here/apps.json" "$state/apps.json"
-  sunshine "$conf" > "$run/sunshine.out" 2>&1 &
+  "$here/run_sunshine.sh" "$conf" > "$run/sunshine.out" 2>&1 &
   helpers+=($!)
 fi
 "$here/touch_bridge.py" > "$run/touch.out" 2>&1 &

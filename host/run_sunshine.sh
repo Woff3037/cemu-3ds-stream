@@ -1,0 +1,38 @@
+#!/bin/bash
+# Runs Sunshine and restarts it when it gets stuck.
+# Usage: run_sunshine.sh sunshine.conf
+#
+# Sunshine answers its secure port one request at a time, and waits without a
+# time limit for the client to hang up. A 3DS that disappears at that moment
+# blocks it for good: nobody can start a stream any more.
+set -uo pipefail
+conf=$1
+setting() { sed -n "s/^$1 *= *//p" "$conf"; }
+port=$(setting port); port=$(( ${port:-47989} - 5 ))
+log=$(setting log_path)
+
+# Only a time-out (28) means stuck. A healthy Sunshine refuses us at once,
+# because we are not paired.
+stuck() { curl -sk -o /dev/null --max-time 3 "https://127.0.0.1:$port/"; [[ $? == 28 ]]; }
+# A running stream does not use that port, so leave it alone.
+streaming() { grep -E 'CLIENT (DIS)?CONNECTED|Ping Timeout' "$log" 2>/dev/null | tail -n 1 | grep -q ' CONNECTED'; }
+pause() { sleep "$1" & wait $!; }
+
+pid=
+trap 'kill $pid 2>/dev/null' EXIT
+trap 'exit 0' TERM INT
+while true; do
+  sunshine "$conf" & pid=$!
+  misses=0
+  while pause 4; kill -0 $pid 2>/dev/null; do
+    if stuck; then misses=$(( misses + 1 )); else misses=0; fi
+    if (( misses >= 2 )) && ! streaming; then
+      echo "$(date +%T) Sunshine is stuck, restarting it"
+      kill $pid; for _ in {1..20}; do kill -0 $pid 2>/dev/null || break; pause 0.2; done
+      kill -9 $pid 2>/dev/null
+      break
+    fi
+  done
+  wait $pid
+  pause 1
+done
