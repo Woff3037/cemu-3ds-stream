@@ -43,7 +43,11 @@ pid=
 trap 'kill $pid $awake 2>/dev/null' EXIT
 trap 'exit 0' TERM INT
 while true; do
-  sunshine "$conf" & pid=$!
+  # Sunshine forgets the open game when it restarts. So its name tells the app, which asks before
+  # it closes a game (see libgamestream/client.c).
+  name=$(setting sunshine_name); name=${name:-Cemu 3DS}
+  if [[ $("$here/cemu3ds.sh" status) == playing ]]; then name+=" (game open)"; fi
+  sunshine "$conf" "sunshine_name=$name" & pid=$!
   misses=0 rounds=0
   while pause 4; kill -0 $pid 2>/dev/null; do
     keep_awake

@@ -38,6 +38,7 @@ typedef struct _SERVER_DATA {
   bool unsupported;
   bool isNvidiaSoftware;
   int currentGame;
+  bool gameOpen; // although currentGame is 0, see host/run_sunshine.sh
   int serverMajorVersion;
   char* gsVersion;
   PDISPLAY_MODE modes;

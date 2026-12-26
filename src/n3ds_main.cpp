@@ -19,6 +19,7 @@
 
 #include "audio/audio.h"
 #include "audio/microphone.hpp"
+#include "system/open_game.hpp"
 #include "config.hpp"
 #include "input/n3ds_input.hpp"
 #include "system/dispatcher.hpp"
@@ -431,33 +432,31 @@ static int prompt_for_game(PCONFIGURATION config, PSERVER_DATA server) {
     std::reverse(app_names.begin(), app_names.end());
     std::reverse(app_ids.begin(), app_ids.end());
 
-    // Sunshine forgets the running game when it restarts, but the game itself
-    // keeps running. It is the one we played last.
     int running = server->currentGame;
-    int previous = -1;
-    for (size_t i = 0; i < app_ids.size(); i++) {
-        if (running ? app_ids[i] == running : app_names[i] == config->app) {
-            previous = i;
-        }
-    }
+    int open = find_open_game(app_ids, app_names, running, server->gameOpen,
+                              config->app);
 
-    int selected = std::max(previous, 0);
+    // Start at the open game, or else at the one we played last
+    auto last = std::find(app_names.begin(), app_names.end(), config->app);
+    int selected = open >= 0                 ? open
+                   : last != app_names.end() ? last - app_names.begin()
+                                             : 0;
     while (true) {
         selected = console_selection_prompt("Select a game", app_names,
                                             selected);
         if (selected < 0) {
             return -1;
         }
-        if (previous < 0 || selected == previous ||
-            console_selection_prompt("This closes " + app_names[previous] +
+        if (open < 0 || selected == open ||
+            console_selection_prompt("This closes " + app_names[open] +
                                          ".\nAnything you have not saved in "
                                          "it is lost.\n",
-                                     {"keep playing " + app_names[previous],
+                                     {"keep playing " + app_names[open],
                                       "switch to " + app_names[selected]},
                                      0) == 1) {
             break;
         }
-        selected = previous;
+        selected = open;
     }
 
     if (running && app_ids[selected] != running) {

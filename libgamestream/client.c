@@ -178,6 +178,7 @@ static int load_serverinfo(PSERVER_DATA server, bool https) {
   char *stateText = NULL;
   char *serverCodecModeSupportText = NULL;
   char *httpsPortText = NULL;
+  char *hostnameText = NULL;
 
   uuid_generate_random(uuid);
   uuid_unparse(uuid, uuid_str);
@@ -228,6 +229,9 @@ static int load_serverinfo(PSERVER_DATA server, bool https) {
   if (xml_search(data->memory, data->size, "HttpsPort", &httpsPortText) != GS_OK)
     goto cleanup;
 
+  if (xml_search(data->memory, data->size, "hostname", &hostnameText) != GS_OK)
+    goto cleanup;
+
   if (xml_modelist(data->memory, data->size, &server->modes) != GS_OK)
     goto cleanup;
 
@@ -240,6 +244,8 @@ static int load_serverinfo(PSERVER_DATA server, bool https) {
   server->serverInfo.serverCodecModeSupport = serverCodecModeSupportText == NULL ? SCM_H264 : atoi(serverCodecModeSupportText);
   server->serverMajorVersion = atoi(server->serverInfo.serverInfoAppVersion);
   server->isNvidiaSoftware = strstr(stateText, "MJOLNIR") != NULL;
+
+  server->gameOpen = hostnameText != NULL && strstr(hostnameText, "(game open)") != NULL;
 
   server->httpsPort = atoi(httpsPortText);
   if (!server->httpsPort)
@@ -268,6 +274,9 @@ static int load_serverinfo(PSERVER_DATA server, bool https) {
 
   if (httpsPortText != NULL)
     free(httpsPortText);
+
+  if (hostnameText != NULL)
+    free(hostnameText);
 
   return ret;
 }

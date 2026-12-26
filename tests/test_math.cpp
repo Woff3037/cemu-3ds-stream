@@ -1,4 +1,5 @@
 #include "../src/input/motion.hpp"
+#include "../src/system/open_game.hpp"
 #include "../src/system/wifi_link.hpp"
 #include "../src/wiiu_layout.hpp"
 #include <cstdio>
@@ -119,8 +120,23 @@ static void test_wifi_link() {
           "link: the microphone needs the hotspot and the PC's address there");
 }
 
+static void test_open_game() {
+    const std::vector<int> ids{7, 8};
+    const std::vector<std::string> names{"Mario", "Zelda"};
+    check(find_open_game(ids, names, 0, false, "Mario") == -1,
+          "games: nothing is open after a fresh start");
+    check(find_open_game(ids, names, 8, false, "Mario") == 1,
+          "games: the PC knows better than we do what is open");
+    check(find_open_game(ids, names, 0, true, "Mario") == 0,
+          "games: an open game that Sunshine forgot is the last one");
+    check(find_open_game(ids, names, 0, true, "Gone") == -1 &&
+              find_open_game({}, {}, 9, true, "Mario") == -1,
+          "games: a game that is not in the list any more");
+}
+
 int main() {
     test_wifi_link();
+    test_open_game();
 
     // --- touch
     auto top_left = wiiu::touch_to_stick(0, wiiu::PAD_Y);
