@@ -17,6 +17,10 @@ Logs help too. The [README](../README.md#if-something-goes-wrong) says where the
 
 Please don't report problems with this project to the people behind Moonlight, Sunshine or Cemu.
 
+## Tested devices
+
+The [list of tested devices](../TESTED.md) is still short. If you tried this on another 3DS or PC, please add it, even if it didn't work.
+
 ## Pull requests
 
 - Say what changes and why, and on which hardware you tried it. If you couldn't try it, just say so.
