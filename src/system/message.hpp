@@ -7,6 +7,7 @@ enum MessageType {
     TOUCH_STATE_CHANGED,
     KEYBOARD_STATE_CHANGED,
     EXIT_STREAM,
+    MICROPHONE_CHANGED,
     MESSAGE_TYPE_COUNT
 };
 
@@ -40,6 +41,7 @@ enum class N3dsTouchType {
     MAGNIFY_TOUCH,
     WIIU_TOUCH,
     MENU_TOUCH,
+    MICROPHONE,
     DEBUG_TOUCH,
 };
 class TouchStateChangedMsg : public IMessage {

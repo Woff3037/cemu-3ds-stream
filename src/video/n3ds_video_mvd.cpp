@@ -33,6 +33,48 @@
 
 static std::unique_ptr<MvdDecoder> instance = nullptr;
 
+// The video chip takes about seven seconds to shut down. The list of games does
+// not have to wait for that, only the next stream and the end of the app.
+struct UnusedBuffers {
+    void *nal_units;
+    void *picture;
+};
+static UnusedBuffers *unused_buffers = nullptr; // Set while a shutdown is due
+static Thread shutdown_thread = nullptr;
+
+static void shut_down(void *buffers_in) {
+    auto buffers = static_cast<UnusedBuffers *>(buffers_in);
+    mvdstdExit();
+    // Not earlier, as the chip may still use them
+    linearFree(buffers->nal_units);
+    linearFree(buffers->picture);
+    delete buffers;
+}
+
+void start_video_chip_shutdown() {
+    if (unused_buffers == nullptr) {
+        return;
+    }
+    // With the same priority, it never interrupts us while we use linear memory
+    s32 priority = 0x30;
+    svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
+    shutdown_thread =
+        threadCreate(shut_down, unused_buffers, 0x4000, priority, -1, false);
+    if (shutdown_thread == nullptr) {
+        shut_down(unused_buffers);
+    }
+    unused_buffers = nullptr;
+}
+
+static void wait_for_shutdown() {
+    start_video_chip_shutdown();
+    if (shutdown_thread != nullptr) {
+        threadJoin(shutdown_thread, U64_MAX);
+        threadFree(shutdown_thread);
+        shutdown_thread = nullptr;
+    }
+}
+
 MvdDecoder::MvdDecoder(int videoFormat, int width, int height, int redrawRate,
                        void *context, int drFlags)
     : VideoDecoderBase(width, height) {
@@ -42,6 +84,8 @@ MvdDecoder::MvdDecoder(int videoFormat, int width, int height, int redrawRate,
         fprintf(stderr, "Hardware decoding is only available on the New 3DS\n");
         throw std::runtime_error("Unsupported hardware");
     }
+
+    wait_for_shutdown();
 
     // Calculate required buffer size
     MVDSTD_CalculateWorkBufSizeConfig config = {
@@ -99,10 +143,12 @@ MvdDecoder::MvdDecoder(int videoFormat, int width, int height, int redrawRate,
 // decoding is finished
 MvdDecoder::~MvdDecoder() {
     y2rExit();
-    mvdstdExit();
-    linearFree(nal_unit_buffer);
-    linearFree(rgb_img_buffer);
-    printf("Video decoder shutdown successfully\n");
+
+    static bool waits_at_exit = atexit(wait_for_shutdown) == 0;
+    unused_buffers = new UnusedBuffers{nal_unit_buffer, rgb_img_buffer};
+    if (!waits_at_exit) {
+        wait_for_shutdown();
+    }
 }
 
 // packets must be decoded in order

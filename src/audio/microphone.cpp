@@ -1,8 +1,10 @@
 #include "microphone.hpp"
+#include "../system/dispatcher.hpp"
 
 #include <3ds.h>
 
 #include <arpa/inet.h>
+#include <atomic>
 #include <fcntl.h>
 #include <malloc.h>
 #include <netdb.h>
@@ -23,7 +25,10 @@ constexpr u64 ANSWER_LASTS = 2000;   // ms
 constexpr u8 GAIN = 43;              // 32 dB, as Nintendo's own software has it
 
 Thread thread = nullptr;
-volatile bool running = false;
+std::atomic<bool> running{false};
+std::atomic<bool> on{false};
+std::atomic<bool> answers{true};
+bool direct_link = false;
 char address[256];
 int port;
 
@@ -108,55 +113,86 @@ class Recorder {
     u32 position = 0;
 };
 
-// An empty packet asks whether a game listens. The answer is one byte, 0 or 1.
-// Packets with sound have a number, so that the PC can drop late ones.
+// An empty packet asks whether a game listens. The answer is one byte, 0 or 1,
+// or none at all while the switch on the PC is off. Packets with sound have a
+// number, so that the PC can drop late ones.
 void loop(void *) {
-    int sock = connect_to_pc();
-    if (sock < 0) {
-        printf("No microphone: cannot reach the PC\n");
-        return;
-    }
-
+    int sock = -1;
     Recorder recorder;
     u8 packet[sizeof(MAGIC) + 2 + PACKET_SIZE];
     memcpy(packet, MAGIC, sizeof(MAGIC));
     u16 number = 0;
     u64 ask_at = 0;
     u64 wanted_until = 0;
+    u64 answers_until = osGetTime() + ANSWER_LASTS;
+    Page shown = current_page();
 
     while (running) {
         u64 now = osGetTime();
-        if (now >= ask_at) {
+        if (!on) {
+            if (sock >= 0) {
+                close(sock);
+                sock = -1;
+            }
+            ask_at = wanted_until = 0;
+            answers_until = now + ANSWER_LASTS; // once it is on
+        } else if (sock < 0) {
+            sock = connect_to_pc();
+        }
+
+        if (sock >= 0 && now >= ask_at) {
             send(sock, packet, sizeof(MAGIC), 0);
             ask_at = now + ASK_EVERY;
         }
         u8 answer[sizeof(MAGIC) + 1];
-        while (recv(sock, answer, sizeof(answer), 0) == sizeof(answer)) {
+        while (sock >= 0 &&
+               recv(sock, answer, sizeof(answer), 0) == sizeof(answer)) {
             if (memcmp(answer, MAGIC, sizeof(MAGIC)) == 0) {
                 wanted_until = answer[sizeof(MAGIC)] ? now + ANSWER_LASTS : 0;
+                answers_until = now + ANSWER_LASTS;
             }
         }
 
-        bool on = now < wanted_until && recorder.on();
-        if (!on) {
+        bool recording = now < wanted_until && recorder.on();
+        if (!recording) {
             recorder.off();
             wanted_until = 0;
         }
-        while (on && recorder.read(packet + sizeof(MAGIC) + 2)) {
+        while (recording && on &&
+               recorder.read(packet + sizeof(MAGIC) + 2)) {
             memcpy(packet + sizeof(MAGIC), &number, 2);
             number++;
             send(sock, packet, sizeof(packet), 0);
         }
-        svcSleepThread((on ? 8 : 100) * 1000 * 1000);
+
+        answers = now < answers_until;
+        if (current_page() != shown) {
+            shown = current_page();
+            MessageDispatcher::get_instance()->post(
+                std::make_shared<GenericEventMsg>(
+                    MessageType::MICROPHONE_CHANGED));
+        }
+        svcSleepThread((recording ? 8 : 100) * 1000 * 1000);
     }
-    close(sock);
+    if (sock >= 0) {
+        close(sock);
+    }
 }
 
 } // namespace
 
-void start(const char *pc, int sunshine_port) {
+void set(bool switched_on) { on = switched_on; }
+
+bool is_on() { return on; }
+
+Page current_page() { return page(on, direct_link, answers); }
+
+void start(const char *pc, int sunshine_port, bool switched_on, bool direct) {
     snprintf(address, sizeof(address), "%s", pc);
     port = (sunshine_port ? sunshine_port : PORT - PORT_OFFSET) + PORT_OFFSET;
+    on = switched_on;
+    direct_link = direct;
+    answers = true;
     s32 priority = 0x30;
     svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
     running = true;

@@ -1,3 +1,4 @@
+#include "../src/audio/microphone_switch.hpp"
 #include "../src/input/motion.hpp"
 #include "../src/system/open_game.hpp"
 #include "../src/system/wifi_link.hpp"
@@ -120,6 +121,23 @@ static void test_wifi_link() {
           "link: the microphone needs the hotspot and the PC's address there");
 }
 
+static void test_microphone() {
+    using namespace microphone;
+    check(starts_on(true, true) && !starts_on(true, false) &&
+              !starts_on(false, true) && !starts_on(false, false),
+          "microphone: only the direct link starts with it on");
+    check(page(false, false, true) == Page::WARNING &&
+              page(false, false, false) == Page::WARNING &&
+              page(false, true, true) == Page::OFF &&
+              page(false, true, false) == Page::OFF,
+          "microphone: the warning comes before it goes on elsewhere");
+    check(page(true, true, true) == Page::ON &&
+              page(true, false, true) == Page::ON_EXPOSED &&
+              page(true, true, false) == Page::REFUSED &&
+              page(true, false, false) == Page::REFUSED,
+          "microphone: says when it is on, exposed, or refused by the PC");
+}
+
 static void test_open_game() {
     const std::vector<int> ids{7, 8};
     const std::vector<std::string> names{"Mario", "Zelda"};
@@ -136,6 +154,7 @@ static void test_open_game() {
 
 int main() {
     test_wifi_link();
+    test_microphone();
     test_open_game();
 
     // --- touch

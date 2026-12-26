@@ -253,6 +253,7 @@ static void prompt_for_stream_settings(PCONFIGURATION config) {
         "height",
         "fps",
         "motion_controls",
+        "microphone",
         "bitrate",
         "packetsize",
         "sops",
@@ -295,6 +296,12 @@ static void prompt_for_stream_settings(PCONFIGURATION config) {
         } else if ("motion_controls" == setting_names[idx]) {
             config->motion_controls = prompt_for_boolean(
                 "Enable Motion Controls", config->motion_controls);
+        } else if ("microphone" == setting_names[idx]) {
+            config->microphone = prompt_for_boolean(
+                "Microphone on over the direct link\n"
+                "(on any other network, it is off until you\n"
+                "turn it on in the touch menu)",
+                config->microphone);
         } else if ("fps" == setting_names[idx]) {
             config->stream.fps =
                 prompt_for_int(std::to_string(config->stream.fps));
@@ -389,7 +396,8 @@ static bool open_direct_link() {
     case wifi_link::Result::NOT_SAVED:
         printf("\nThis 3DS does not know the PC's hotspot yet.\n"
                "You only need to do this once:\n\n"
-               "1. On the PC, start Cemu 3DS Stream.\n"
+               "1. On the PC, start Cemu 3DS Stream and\n"
+               "   turn on direct link.\n"
                "2. On the 3DS, open System Settings,\n"
                "   Internet Settings, Connection Settings,\n"
                "   and add a new connection.\n"
@@ -399,7 +407,7 @@ static bool open_direct_link() {
         return false;
     case wifi_link::Result::NOT_FOUND:
         printf("\nCould not connect to %s.\n"
-               "Is Cemu 3DS Stream running on the PC?\n"
+               "Is direct link on in Cemu 3DS Stream on the PC?\n"
                "If it is, compare the password in this 3DS's\n"
                "Internet Settings with the one on the PC.\n",
                wifi_link::NETWORK);
@@ -412,9 +420,9 @@ static bool open_direct_link() {
 }
 
 // Returns -1 to go back. Closes the running game if another one is picked.
-static int prompt_for_game(PCONFIGURATION config, PSERVER_DATA server) {
-    PAPP_LIST list = NULL;
-    if (gs_applist(server, &list) != GS_OK) {
+static int prompt_for_game(PCONFIGURATION config, PSERVER_DATA server,
+                           PAPP_LIST &games) {
+    if (games == NULL && gs_applist(server, &games) != GS_OK) {
         printf("Can't get the list of games: %s\n", gs_error);
         wait_for_button();
         return -1;
@@ -422,10 +430,9 @@ static int prompt_for_game(PCONFIGURATION config, PSERVER_DATA server) {
 
     std::vector<std::string> app_names;
     std::vector<int> app_ids;
-    while (list != NULL) {
-        app_names.push_back(std::string(list->name));
-        app_ids.push_back(list->id);
-        list = list->next;
+    for (PAPP_LIST game = games; game != NULL; game = game->next) {
+        app_names.push_back(std::string(game->name));
+        app_ids.push_back(game->id);
     }
 
     // gs_applist returns them back to front
@@ -583,12 +590,15 @@ static void stream(PSERVER_DATA server, PCONFIGURATION config, int appId,
     }
 
     printf("Connected!\n");
-    // Its sound is not encrypted, so it must not leave the PC's own hotspot
-    if (config->wiiu_mode && wifi_link::in_use(config->address)) {
-        microphone::start(config->address, config->port);
-    }
+    bool direct = wifi_link::in_use(config->address);
+    microphone::start(config->address, config->port,
+                      microphone::starts_on(config->microphone, direct),
+                      direct);
     stream_loop(config, connection_listener, input_handler);
     microphone::stop();
+    if (direct) {
+        config->microphone = microphone::is_on();
+    }
 
     LiStopConnection();
     N3dsConnectionListener::destroy_instance();
@@ -647,6 +657,7 @@ static void start_stream(CONFIGURATION *config, SERVER_DATA *server,
                          int appId) {
     // Do not let Wii U mode overwrite the size in the settings
     auto settings = config->stream;
+    bool microphone = config->microphone;
     config->stream.supportedVideoFormats = VIDEO_FORMAT_H264;
 
     if (config->wiiu_mode) {
@@ -668,19 +679,26 @@ static void start_stream(CONFIGURATION *config, SERVER_DATA *server,
     }
     stream(server, config, appId, input_handler);
     config->stream = settings;
+    if (config->microphone != microphone) {
+        config_save((char *)CONFIG_FILE_PATH, config);
+    }
 }
 
 // Shows the PC's games, and comes back here after each stream to switch games
 static void action_stream(CONFIGURATION *config, SERVER_DATA *server) {
+    PAPP_LIST games = NULL; // Loaded once, as that takes more than a second
     while (aptMainLoop()) {
-        int appId = prompt_for_game(config, server);
+        int appId = prompt_for_game(config, server, games);
         if (appId == -1) {
             return;
         }
         start_stream(config, server, appId);
 
         consoleClear();
-        if (init_server(config, server) || !server->paired) {
+        bool ready = gs_refresh(server) == GS_OK ||
+                     (init_server(config, server) == 0 && server->paired);
+        start_video_chip_shutdown();
+        if (!ready) {
             wait_for_button();
             return;
         }

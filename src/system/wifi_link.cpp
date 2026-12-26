@@ -53,8 +53,8 @@ class ConsoleWifi {
             printf("Looking for %s... (B to cancel)\n", wifi_link::NETWORK);
         } else if (attempts == 1) {
             printf("\nThe PC's hotspot is not there yet.\n"
-                   "Start Cemu 3DS Stream on the PC, and this goes\n"
-                   "on by itself. (B to cancel)\n");
+                   "Turn on direct link in Cemu 3DS Stream on the PC,\n"
+                   "and this goes on by itself. (B to cancel)\n");
         } else {
             printf(".");
         }

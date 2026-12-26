@@ -51,6 +51,7 @@ static struct option long_options[] = {
     {"video_decoder", required_argument, NULL, '8'},
     {"motion_controls", required_argument, NULL, 'e'},
     {"wiiu_mode", required_argument, NULL, 'f'},
+    {"microphone", required_argument, NULL, 'j'},
     {"swapfacebuttons", required_argument, NULL, 'A'},
     {"swaptriggersandshoulders", required_argument, NULL, 'B'},
     {"usetriggersformouse", required_argument, NULL, 'C'},
@@ -71,6 +72,9 @@ void parse_argument(int c, char *value, PCONFIGURATION config) {
         break;
     case 'f':
         config->wiiu_mode = ((value != NULL) && (strcmp(value, "true") == 0));
+        break;
+    case 'j':
+        config->microphone = ((value != NULL) && (strcmp(value, "true") == 0));
         break;
     case 'g':
         config->stream.bitrate = atoi(value);
@@ -179,6 +183,7 @@ void config_save(char *filename, PCONFIGURATION config) {
                       config->use_triggers_for_mouse);
     write_config_bool(fd, "motion_controls", config->motion_controls);
     write_config_bool(fd, "wiiu_mode", config->wiiu_mode);
+    write_config_bool(fd, "microphone", config->microphone);
 
     if (strcmp(config->app, "Steam") != 0)
         write_config_string(fd, "app", config->app);
@@ -217,6 +222,7 @@ void config_parse(int argc, char *argv[], PCONFIGURATION config) {
     config->video_decoder = VIDEO_DECODER_TYPE::HARDWARE_VIDEO_DECODER;
     config->motion_controls = true;
     config->wiiu_mode = true;
+    config->microphone = true;
     config->swap_face_buttons = false;
     config->swap_triggers_and_shoulders = false;
     config->use_triggers_for_mouse = false;

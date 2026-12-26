@@ -58,6 +58,7 @@ class VideoDecoderBase : public ISubscriber {
   protected:
     int image_width, image_height, surface_width, surface_height, pixel_size;
     std::unique_ptr<IN3dsRenderer> renderer = nullptr;
+    N3dsTouchType touch_type = N3dsTouchType::DISABLED;
     ThreadLock renderer_lock;
 };
 
@@ -105,4 +106,7 @@ class MvdDecoder : public VideoDecoderBase {
 
 extern DECODER_RENDERER_CALLBACKS decoder_callbacks_n3ds;
 extern DECODER_RENDERER_CALLBACKS decoder_callbacks_n3ds_mvd;
+// To call after a stream, once nothing has to be sent or received any more, as
+// the network hangs in the meantime. Happens in the background.
+void start_video_chip_shutdown();
 extern DECODER_RENDERER_CALLBACKS decoder_callbacks_mock;

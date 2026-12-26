@@ -17,16 +17,37 @@
  * along with Moonlight; if not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "../audio/microphone.hpp"
 #include "../system/dispatcher.hpp"
 #include "../wiiu_layout.hpp"
 #include "gamepad_bgr.h"
 #include "keyboard_bgr.h"
 #include "menu_bgr.h"
+#include "microphone_exposed_bgr.h"
+#include "microphone_off_bgr.h"
+#include "microphone_on_bgr.h"
+#include "microphone_refused_bgr.h"
+#include "microphone_warning_bgr.h"
 #include "touchpad_bgr.h"
 #include "video.hpp"
 
 #include <3ds.h>
 #include <stdio.h>
+
+static const uint8_t *microphone_picture() {
+    switch (microphone::current_page()) {
+    case microphone::Page::OFF:
+        return microphone_off_bgr;
+    case microphone::Page::WARNING:
+        return microphone_warning_bgr;
+    case microphone::Page::ON:
+        return microphone_on_bgr;
+    case microphone::Page::ON_EXPOSED:
+        return microphone_exposed_bgr;
+    default:
+        return microphone_refused_bgr;
+    }
+}
 
 VideoDecoderBase::VideoDecoderBase(int width, int height) {
     surface_height = GSP_SCREEN_WIDTH;
@@ -46,6 +67,7 @@ VideoDecoderBase::VideoDecoderBase(int width, int height) {
     pDispatcher->subscribe(MessageType::TOUCH_STATE_CHANGED, this);
     pDispatcher->subscribe(MessageType::KEYBOARD_STATE_CHANGED, this);
     pDispatcher->subscribe(MessageType::EXIT_STREAM, this);
+    pDispatcher->subscribe(MessageType::MICROPHONE_CHANGED, this);
 }
 
 VideoDecoderBase::~VideoDecoderBase() {
@@ -53,6 +75,7 @@ VideoDecoderBase::~VideoDecoderBase() {
     pDispatcher->unsubscribe(MessageType::TOUCH_STATE_CHANGED, this);
     pDispatcher->unsubscribe(MessageType::KEYBOARD_STATE_CHANGED, this);
     pDispatcher->unsubscribe(MessageType::EXIT_STREAM, this);
+    pDispatcher->unsubscribe(MessageType::MICROPHONE_CHANGED, this);
 }
 
 void VideoDecoderBase::accept(IMessage *msg) {
@@ -70,6 +93,11 @@ void VideoDecoderBase::accept(IMessage *msg) {
         _accept_touch_state_changed(N3dsTouchType::DISABLED);
         printf("Exiting stream...\n");
     } break;
+    case MessageType::MICROPHONE_CHANGED:
+        if (touch_type == N3dsTouchType::MICROPHONE) {
+            _accept_touch_state_changed(touch_type);
+        }
+        break;
     default:
         break;
     }
@@ -77,6 +105,7 @@ void VideoDecoderBase::accept(IMessage *msg) {
 
 void VideoDecoderBase::_accept_touch_state_changed(N3dsTouchType ttype) {
     renderer_lock.lock();
+    touch_type = ttype;
     switch (ttype) {
     case (N3dsTouchType::DEBUG_TOUCH):
         renderer = std::make_unique<N3dsRendererNormal>(
@@ -133,6 +162,13 @@ void VideoDecoderBase::_accept_touch_state_changed(N3dsTouchType ttype) {
             pixel_size);
         (static_cast<N3dsRendererNormal *>(renderer.get()))
             ->set_bottom_screen(menu_bgr);
+        break;
+    case (N3dsTouchType::MICROPHONE):
+        renderer = std::make_unique<N3dsRendererNormal>(
+            surface_width, surface_height, image_width, image_height,
+            pixel_size);
+        (static_cast<N3dsRendererNormal *>(renderer.get()))
+            ->set_bottom_screen(microphone_picture());
         break;
     default: // Disabled
         renderer = std::make_unique<N3dsRendererMock>();

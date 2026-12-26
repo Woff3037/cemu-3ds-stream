@@ -842,6 +842,14 @@ int gs_init(PSERVER_DATA server, char *address, unsigned short httpPort, const c
   return load_server_status(server);
 }
 
+// Only asks which game is open. This is much faster than gs_init on a 3DS, as it needs no encryption.
+int gs_refresh(PSERVER_DATA server) {
+  bool paired = server->paired; // Unknown without encryption
+  int ret = load_serverinfo(server, false);
+  server->paired = paired;
+  return ret;
+}
+
 void gs_cleanup() {
   if (cert != NULL)
     X509_free(cert);

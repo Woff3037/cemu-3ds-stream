@@ -79,6 +79,16 @@ class MenuTouchHandler : public TouchHandlerBase {
     std::shared_ptr<IMessage> message = nullptr;
 };
 
+class MicrophoneTouchHandler : public TouchHandlerBase {
+  private:
+    void _handle_touch_down(touchPosition touch) override;
+    void _handle_touch_up(touchPosition touch) override;
+    void _handle_touch_hold(touchPosition touch) override;
+
+  private:
+    int last_y = 0;
+};
+
 class GamepadTouchHandler : public TouchHandlerBase {
   public:
     GamepadTouchHandler(GAMEPAD_STATE *gamepad_in);
