@@ -3,3 +3,6 @@ build/
 *.cia
 *.elf
 *.smdh
+
+# Python
+__pycache__/

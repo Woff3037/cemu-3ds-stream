@@ -13,7 +13,7 @@ for value in NETWORK:ssid PC_ADDRESS:address; do
   [[ -n $app && $app == "$host" ]] || { echo "FAIL  ${value%:*} differs: '$app' and '$host'"; exit 1; }
 done
 mic=$(sed -n 's/^constexpr int PORT = \([0-9]*\);/\1/p' ../src/audio/microphone.hpp)
-grep -q "^PORT = $mic " ../host/mic_bridge.py && grep -q "^ports=.* $mic/udp" ../host/hotspot.sh || { echo "FAIL  microphone port differs"; exit 1; }
-grep -q "^ADDRESS = \"$(sed -n 's/^address=//p' ../host/hotspot.sh)\"" ../host/mic_bridge.py || { echo "FAIL  microphone address differs"; exit 1; }
+[[ $mic == $(( 47989 + 13 )) ]] && grep -qF '+ 13 )) "$mic"' ../host/cemu3ds.sh && grep -q "^ports=.* $mic/udp" ../host/hotspot.sh || { echo "FAIL  microphone port differs"; exit 1; }
+grep -q "^HOTSPOT = \"$(sed -n 's/^ap=//p' ../host/hotspot.sh)\"" ../host/mic_bridge.py || { echo "FAIL  hotspot interface differs"; exit 1; }
 grep -qF "(game open)" ../host/run_sunshine.sh && grep -qF "(game open)" ../libgamestream/client.c || { echo "FAIL  sign for an open game differs"; exit 1; }
 echo "PASS  hotspot script and app agree"

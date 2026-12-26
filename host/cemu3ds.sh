@@ -2,12 +2,16 @@
 # Runs Cemu on a hidden desktop (TV above, GamePad below) and streams it with a private Sunshine instance.
 # Usage: cemu3ds.sh [--no-sunshine] [game]     Without a game, it waits until one is picked on the 3DS.
 #        cemu3ds.sh stop | status          status says "off", "waiting" or "playing"
+#        cemu3ds.sh microphone [on | off | anywhere]     Counts at once. "on" is only over the hotspot.
+#            With "anywhere", others in the network could listen, so it is back to "on" at the next start.
 set -euo pipefail
 
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 state=${CEMU3DS_STATE:-$HOME/.config/cemu-3ds-stream}
 run=${XDG_RUNTIME_DIR:?}/cemu-3ds-stream
-gpu=${CEMU3DS_GPU:-/dev/dri/renderD128}
+# One graphics card for the desktop, the video and the game. It is remembered in Sunshine's settings.
+gpu=${CEMU3DS_GPU:-$(sed -n 's/^adapter_name *= *//p' "$state/sunshine.conf" 2>/dev/null || true)}
+gpu=${gpu:-/dev/dri/renderD128}
 menu_h=${CEMU3DS_MENU_H:-26}
 # Every process of a session inherits the lock, so a free lock means all of them are gone.
 free() { [[ ! -e $run/lock ]] || flock -w "$1" "$run/lock" true; }
@@ -28,6 +32,15 @@ if [[ ${1:-} == stop ]]; then
   free 2 || { echo "could not stop everything" >&2; exit 1; }
   rm -f "$run/pid" "$run/display"; echo "stopped"; exit 0
 fi
+mic=$state/microphone
+if [[ ${1:-} == microphone ]]; then
+  case ${2:-} in
+    "") cat "$mic" 2>/dev/null || echo on ;;
+    on|off|anywhere) mkdir -p "$state"; echo "$2" > "$mic.new"; mv "$mic.new" "$mic" ;;
+    *) echo "Usage: cemu3ds.sh microphone [on | off | anywhere]" >&2; exit 1 ;;
+  esac
+  exit
+fi
 sunshine=1
 [[ ${1:-} == --no-sunshine ]] && { sunshine=0; shift; }
 game=${1:-}
@@ -39,6 +52,7 @@ if [[ ${CEMU3DS_INNER:-} != 1 ]]; then
   if (( sunshine )) && ss -lntH 'sport = :47989' | grep -q .; then
     echo "Port 47989 is in use: another Sunshine is running. Stop it first." >&2; exit 1
   fi
+  [[ $(cat "$mic" 2>/dev/null) != anywhere ]] || echo on > "$mic"
   sed -e "s/@MENU_H@/$menu_h/" -e "s/@TV_H@/$((480 + menu_h))/" "$here/labwc/rc.xml" > "$run/labwc/rc.xml"
   # An invisible mouse pointer: touch_bridge.py clicks with a mouse, which must not show up
   # in the picture. Cemu takes the theme that is set on the PC, so use that name as well.
@@ -78,7 +92,7 @@ grep -qs '^sound: ready' "$run/sound.out" || echo "No sound, see $run/sound.out"
 if (( sunshine )); then
   conf=$state/sunshine.conf
   [[ -f $conf ]] || sed "s|@STATE@|$state|g; s|@GPU@|$gpu|" "$here/sunshine.conf.in" > "$conf"
-  sed -i 's/^stream_audio = disabled$/stream_audio = enabled/' "$conf"  # from before we had sound
+  sed -i "s|^adapter_name *=.*|adapter_name = $gpu|; s/^stream_audio = disabled$/stream_audio = enabled/" "$conf"  # sound came later
   "$here/games.py" list "$state" >/dev/null
   "$here/run_sunshine.sh" "$conf" "$state" > "$run/sunshine.out" 2>&1 &
   helpers+=($!)
@@ -86,7 +100,7 @@ fi
 "$here/touch_bridge.py" "$WAYLAND_DISPLAY" > "$run/touch.out" 2>&1 &
 helpers+=($!)
 port=$(sed -n 's/^port *= *//p' "$state/sunshine.conf" 2>/dev/null) || true
-"$here/mic_bridge.py" $(( ${port:-47989} + 13 )) > "$run/mic.out" 2>&1 &
+"$here/mic_bridge.py" $(( ${port:-47989} + 13 )) "$mic" > "$run/mic.out" 2>&1 &
 helpers+=($!)
 cemu_conf=$HOME/.var/app/info.cemu.Cemu/config/Cemu
 [[ -f $cemu_conf/settings.xml ]] || { mkdir -p "$cemu_conf"; cp "$here/cemu-settings.xml" "$cemu_conf/settings.xml"; }
@@ -117,8 +131,11 @@ close_game() {
   wait "$game_pid" 2>/dev/null || true
 }
 
+# Cemu takes the first card, unless one is chosen in its settings. This puts ours first.
+card=$(sed 's/^0x//' "/sys/class/drm/${gpu##*/}/device/"{vendor,device} 2>/dev/null | paste -sd:) || true
+
 start_game() {                # $1 = file to start, or nothing for Cemu's own window
-  flatpak run --user --env=GDK_BACKEND=wayland --filesystem="$run/icons:ro" \
+  flatpak run --user --env=GDK_BACKEND=wayland ${card:+--env=MESA_VK_DEVICE_SELECT="$card"} --filesystem="$run/icons:ro" \
     --env=XDG_DATA_DIRS="$run:/app/share:/usr/share:/usr/share/runtime/share" info.cemu.Cemu ${1:+-g "$1"} > "$run/cemu.out" 2>&1 8>&- &
   game_pid=$!
   current=$1
