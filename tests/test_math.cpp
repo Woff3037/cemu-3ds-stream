@@ -107,6 +107,16 @@ static void test_wifi_link() {
     cancelled.cancel = true;
     check(join(cancelled) == Result::CANCELLED && cancelled.attempts == 1,
           "link: B cancels at once");
+
+    using wifi_link::in_use;
+    FakeWifi home{{"Home", pc}, {"Home", pc}}, nowhere{{"Home", pc}, {}};
+    home.network = "Home";
+    check(in_use(there, wifi_link::PC_ADDRESS) &&
+              !in_use(there, "192.168.1.10") &&
+              !in_use(home, wifi_link::PC_ADDRESS) &&
+              !in_use(home, "192.168.1.10") &&
+              !in_use(nowhere, wifi_link::PC_ADDRESS),
+          "link: the microphone needs the hotspot and the PC's address there");
 }
 
 int main() {

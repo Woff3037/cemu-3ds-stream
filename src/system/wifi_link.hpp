@@ -62,7 +62,14 @@ template <class Wifi> Result join(Wifi &wifi) {
     return Result::NOT_FOUND;
 }
 
+// Whether the console talks to the PC over the hotspot, where only somebody with
+// its password can listen
+template <class Wifi> bool in_use(Wifi &wifi, const std::string &address) {
+    return address == PC_ADDRESS && wifi.current() == NETWORK;
+}
+
 // The same with the console's real Wi-Fi. B cancels. Close all sockets first.
 Result join();
+bool in_use(const std::string &address);
 
 } // namespace wifi_link

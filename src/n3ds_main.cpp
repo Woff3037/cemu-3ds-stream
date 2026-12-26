@@ -584,7 +584,8 @@ static void stream(PSERVER_DATA server, PCONFIGURATION config, int appId,
     }
 
     printf("Connected!\n");
-    if (config->wiiu_mode) {
+    // Its sound is not encrypted, so it must not leave the PC's own hotspot
+    if (config->wiiu_mode && wifi_link::in_use(config->address)) {
         microphone::start(config->address, config->port);
     }
     stream_loop(config, connection_listener, input_handler);

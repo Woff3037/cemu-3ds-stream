@@ -108,3 +108,8 @@ wifi_link::Result wifi_link::join() {
     ConsoleWifi wifi;
     return join(wifi);
 }
+
+bool wifi_link::in_use(const std::string &address) {
+    ConsoleWifi wifi;
+    return in_use(wifi, address);
+}

@@ -27,7 +27,7 @@ This is a modified version of [Moonlight-N3DS](https://github.com/zoeyjodon/moon
 | Direct link: the 3DS connects straight to a hotspot on the PC, with no router in between | A real New 3DS XL |
 | Choosing and switching games on the 3DS | A real New 3DS XL |
 | Typing on Cemu's pop-up keyboard by touch | A real New 3DS XL |
-| Microphone, for games where you blow or talk | Only a 3DS emulator so far |
+| Microphone, for games where you blow or talk | A real New 3DS XL |
 | Playing away from home through an Android phone | Only a simulation so far |
 
 ## What you need
@@ -100,7 +100,7 @@ The scripts also work without the icon: `host/hotspot.sh start` and `host/cemu3d
 
 ## Other ways to connect
 
-- **Your own Wi-Fi:** choose **new** in the app and enter the PC's address. The PC's firewall has to allow the TCP ports 47984, 47989 and 48010, and the UDP ports 47998 to 48000 and 48002. Only do this on a network where you trust everybody, because [the microphone is not protected](#known-limits).
+- **Your own Wi-Fi:** choose **new** in the app and enter the PC's address. The PC's firewall has to allow the TCP ports 47984, 47989 and 48010, and the UDP ports 47998 to 48000. The microphone [stays off](#known-limits) this way.
 - **Away from home:** `phone/relay.py` is meant to run in [Termux](https://termux.dev) on an Android phone. It passes the stream on from the phone's hotspot to your PC over [Tailscale](https://tailscale.com). Nobody has tried it on a real phone yet.
 
 ## Settings
@@ -112,7 +112,7 @@ The scripts also work without the icon: `host/hotspot.sh start` and `host/cemu3d
 
 ## Known limits
 
-- **The microphone is not protected on a shared Wi-Fi.** Its sound is sent unencrypted, like the picture and the game's sound. Somebody on the same network who can intercept the 3DS's traffic could also switch the microphone on during a stream and listen. Use the direct link, which has its own password, or a network where you trust everybody.
+- **The microphone only works over the direct link.** Its sound is sent unencrypted, and the direct link's password keeps other people out. On any other network, the app never switches the microphone on.
 - **Small text is hard to read,** because the GamePad's picture shrinks to 320x180.
 
 ## If something goes wrong

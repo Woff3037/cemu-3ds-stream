@@ -3,7 +3,9 @@
  * to the one in the Wii U GamePad. The stream itself has no room for that, so it
  * goes to host/mic_bridge.py on a port of its own.
  *
- * The microphone is only switched on while a game on the PC really listens.
+ * The microphone is only switched on while a game on the PC really listens. The
+ * sound is not encrypted and the PC's answers are not signed, so only start this
+ * on the direct link (see wifi_link::in_use).
  *
  * Distributed under the terms of the GNU GPL v3 or later, like the rest of
  * this project.
