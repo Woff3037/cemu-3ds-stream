@@ -388,7 +388,7 @@ static bool open_direct_link() {
     case wifi_link::Result::NOT_SAVED:
         printf("\nThis 3DS does not know the PC's hotspot yet.\n"
                "You only need to do this once:\n\n"
-               "1. On the PC, run: host/hotspot.sh start\n"
+               "1. On the PC, start Cemu 3DS Stream.\n"
                "2. On the 3DS, open System Settings,\n"
                "   Internet Settings, Connection Settings,\n"
                "   and add a new connection.\n"
@@ -398,8 +398,9 @@ static bool open_direct_link() {
         return false;
     case wifi_link::Result::NOT_FOUND:
         printf("\nCould not connect to %s.\n"
-               "Is the hotspot on? Check on the PC with:\n"
-               "host/hotspot.sh status\n",
+               "Is Cemu 3DS Stream running on the PC?\n"
+               "If it is, compare the password in this 3DS's\n"
+               "Internet Settings with the one on the PC.\n",
                wifi_link::NETWORK);
         return false;
     case wifi_link::Result::CANCELLED:

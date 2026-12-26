@@ -9,21 +9,18 @@
 
 namespace {
 
-constexpr u32 STATUS_CONNECTED = 3;
 constexpr int CONNECT_TIMEOUT_MS = 15000;
 
 void sleep_ms(s64 ms) { svcSleepThread(ms * 1000 * 1000); }
 
 class ConsoleWifi {
   public:
+    // ACU_GetSSID fails without a network. Do not ask ACU_GetStatus: right after
+    // joining it does not say "connected" yet, and libctru returns leftover bits
+    // with it.
     std::string current() {
-        u32 status = 0;
         char ssid[0x40] = {};
-        if (R_FAILED(ACU_GetStatus(&status)) || status != STATUS_CONNECTED ||
-            R_FAILED(ACU_GetSSID(ssid))) {
-            return "";
-        }
-        return ssid;
+        return R_FAILED(ACU_GetSSID(ssid)) ? "" : ssid;
     }
 
     std::string saved(int slot) {
@@ -38,7 +35,9 @@ class ConsoleWifi {
     // System programs keep the connection open as well, so closing ours is
     // not enough. Switching the radio off and on ends it for everyone.
     void disconnect() {
-        printf("Leaving %s...\n", current().c_str());
+        if (attempts == 0) {
+            printf("Leaving %s...\n", current().c_str());
+        }
         if (R_FAILED(nwmExtInit())) {
             return;
         }
@@ -50,7 +49,16 @@ class ConsoleWifi {
     }
 
     wifi_link::Attempt connect(unsigned mask) {
-        printf("Looking for %s... (B to cancel)\n", wifi_link::NETWORK);
+        if (attempts == 0) {
+            printf("Looking for %s... (B to cancel)\n", wifi_link::NETWORK);
+        } else if (attempts == 1) {
+            printf("\nThe PC's hotspot is not there yet.\n"
+                   "Start Cemu 3DS Stream on the PC, and this goes\n"
+                   "on by itself. (B to cancel)\n");
+        } else {
+            printf(".");
+        }
+        attempts++;
         // A new session drops an attempt that is still running. The session
         // has to stay open afterwards, because it holds the connection.
         acExit();
@@ -89,6 +97,9 @@ class ConsoleWifi {
         svcCloseHandle(done);
         return result;
     }
+
+  private:
+    int attempts = 0;
 };
 
 } // namespace

@@ -20,6 +20,8 @@ struct FakeWifi {
     int first_bit = 0; // which bit the console uses for the first slot
     std::string network = "";
     bool cancel = false;
+    int appears = 0; // the hotspot is only there from this attempt on
+    std::string falls_back = ""; // joins this by itself after a failure
     int attempts = 0, disconnects = 0;
 
     std::string current() { return network; }
@@ -35,13 +37,17 @@ struct FakeWifi {
         }
         for (size_t i = 0; network.empty() && i < slots.size(); i++) {
             for (auto &name : in_range) {
-                if ((mask >> (i + first_bit) & 1) && name == slots[i]) {
+                if ((mask >> (i + first_bit) & 1) && name == slots[i] &&
+                    (name != wifi_link::NETWORK || attempts >= appears)) {
                     network = name;
                 }
             }
         }
-        return network.empty() ? wifi_link::Attempt::TIMED_OUT
-                               : wifi_link::Attempt::FINISHED;
+        if (network.empty()) {
+            network = falls_back;
+            return wifi_link::Attempt::TIMED_OUT;
+        }
+        return wifi_link::Attempt::FINISHED;
     }
 };
 
@@ -78,8 +84,24 @@ static void test_wifi_link() {
 
     FakeWifi off{{"Home", pc}, {"Home"}};
     off.network = "Home";
-    check(join(off) == Result::NOT_FOUND && off.attempts == 3,
-          "link: gives up when the hotspot is off");
+    check(join(off) == Result::NOT_FOUND &&
+              off.attempts == wifi_link::ATTEMPTS,
+          "link: gives up in the end when the hotspot is off");
+
+    all = true;
+    for (int first_bit : {0, 1}) {
+        for (int appears = 1; appears <= wifi_link::ATTEMPTS - 2; appears++) {
+            for (const char *back : {"", "Home"}) {
+                FakeWifi late{{"Home", pc, "Cafe"}, {"Home", pc, "Cafe"}};
+                late.first_bit = first_bit;
+                late.appears = appears;
+                late.falls_back = back;
+                all &= join(late) == Result::CONNECTED && late.network == pc &&
+                       late.attempts <= appears + 2;
+            }
+        }
+    }
+    check(all, "link: waits for a hotspot that starts later");
 
     FakeWifi cancelled{{"Home", pc}, {"Home", pc}};
     cancelled.cancel = true;

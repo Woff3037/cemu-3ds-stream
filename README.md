@@ -86,7 +86,7 @@ This is a modified version of [Moonlight-N3DS](https://github.com/zoeyjodon/moon
 4. On the PC, open <https://localhost:47990>. This is the page of Sunshine, the program that streams the picture. The browser warns you, because Sunshine made the certificate itself. The first time, Sunshine asks you to create a login and then to sign in with it. Open **PIN**, enter the four digits and any name for the device, and click **Send**.
 5. On the 3DS, choose **direct link** again and pick a game.
 
-After that, it only takes the icon on the PC and **direct link** on the 3DS.
+After that, it only takes the icon on the PC and **direct link** on the 3DS. The order doesn't matter, because the app waits about two minutes for the hotspot.
 
 ## Playing
 

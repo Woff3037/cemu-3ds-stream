@@ -19,6 +19,9 @@ constexpr char NETWORK[] = "Cemu3DS";
 constexpr char PC_ADDRESS[] = "10.42.73.1";
 
 constexpr int SAVED_CONNECTIONS = 3;
+// How long to wait for the hotspot, as the 3DS may be faster than the PC. An
+// attempt takes about four seconds, so this is about two minutes.
+constexpr int ATTEMPTS = 30;
 
 enum class Result { CONNECTED, NOT_SAVED, NOT_FOUND, CANCELLED };
 enum class Attempt { FINISHED, TIMED_OUT, CANCELLED };
@@ -43,7 +46,8 @@ template <class Wifi> Result join(Wifi &wifi) {
 
     // Luma3DS counts the first saved connection as bit 0, libctru as bit 1.
     // Try both, and only trust the name of the network we end up on.
-    for (int bit : {slot, slot + 1, slot}) {
+    for (int i = 0; i < ATTEMPTS; i++) {
+        int bit = i % 3 == 1 ? slot + 1 : slot;
         // The console stays on a network it is already using.
         if (!wifi.current().empty()) {
             wifi.disconnect();
