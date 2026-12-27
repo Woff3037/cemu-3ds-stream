@@ -83,7 +83,6 @@ N3dsInput::~N3dsInput() {
     previous_state = GAMEPAD_STATE();
     touch_handler = nullptr;
     aptSetHomeAllowed(true);
-    printf("Input handler shutdown successfully\n");
 }
 
 // Position of the newest sample. It moves about 100 times a second while the

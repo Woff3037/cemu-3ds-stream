@@ -77,8 +77,13 @@ The [list of tested devices](TESTED.md) has the details. If you try another 3DS 
 
 ## Put the app on the 3DS
 
-1. Get `cemu-3ds-stream.cia`. Open the newest build in [this list](https://github.com/Woff3037/cemu-3ds-stream/actions/workflows/build-cia.yml?query=branch%3Amain+event%3Apush+is%3Asuccess) and download `cemu-3ds-stream` under **Artifacts**. Don't use builds from outside this list, because they can contain changes that we have not accepted. GitHub wants you to sign in, and deletes downloads after 90 days. You can also [build it yourself](#build-the-app-yourself).
-2. Unpack the download, copy the `.cia` file to the 3DS's SD card, and install it with FBI, the usual installer app on a 3DS with custom firmware.
+You install it with FBI, the usual installer app on a 3DS with custom firmware. Connect the 3DS to the internet, open FBI, choose **Remote Install** and **Scan QR Code**, and scan this:
+
+<img src="3ds/res/install_qr.png" width="294" alt="QR code that installs the newest release">
+
+The code always leads to the newest release. To update the app, scan it again.
+
+You can also download `cemu-3ds-stream.cia` from the [releases](https://github.com/Woff3037/cemu-3ds-stream/releases/latest), copy it to the 3DS's SD card and install it from there, or [build it yourself](#build-the-app-yourself).
 
 ## First start
 
@@ -134,7 +139,7 @@ The PC runs Cemu on a hidden desktop, with the TV window above the GamePad windo
 
 ## Build the app yourself
 
-You need Docker or Podman. GitHub makes the builds above in the same way:
+You need Docker or Podman. GitHub makes the releases in the same way:
 
 ```bash
 git clone --recurse-submodules --shallow-submodules https://github.com/Woff3037/cemu-3ds-stream.git

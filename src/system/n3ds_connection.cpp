@@ -32,8 +32,7 @@ std::unique_ptr<N3dsConnectionListener> N3dsConnectionListener::instance =
 void N3dsConnectionListener::connection_terminated(int errorCode) {
     switch (errorCode) {
     case ML_ERROR_GRACEFUL_TERMINATION:
-        printf("Connection has been terminated gracefully.\n");
-        break;
+        break; // the way back to the list of games, nothing to report
     case ML_ERROR_NO_VIDEO_TRAFFIC:
         printf("No video received from host. Check the host PC's firewall and "
                "port forwarding rules.\n");
