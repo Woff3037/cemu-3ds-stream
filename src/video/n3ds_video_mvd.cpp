@@ -26,6 +26,7 @@
 
 #include <memory>
 #include <pthread.h>
+#include <atomic>
 #include <stdbool.h>
 #include <stdexcept>
 #include <stdio.h>
@@ -42,9 +43,51 @@ struct UnusedBuffers {
 static UnusedBuffers *unused_buffers = nullptr; // Set while a shutdown is due
 static Thread shutdown_thread = nullptr;
 
+// What the shutdown is doing, for the error message. 0 means nothing.
+static std::atomic<int> shutdown_step{0};
+
+extern "C" Handle mvdstdHandle; // libctru's connection to the chip
+
+static Result chip_command(u32 header, bool with_type = false) {
+    u32 *command = getThreadCommandBuffer();
+    command[0] = header;
+    if (with_type) {
+        command[1] = 1; // Finish what is left
+        command[2] = IPC_Desc_SharedHandles(1);
+        command[3] = CUR_PROCESS_HANDLE;
+    }
+    Result ret = svcSendSyncRequest(mvdstdHandle);
+    return R_FAILED(ret) ? ret : static_cast<Result>(command[1]);
+}
+
+// The same steps as in libctru's mvdstdExit. That one asks a busy chip again
+// and again without a pause, and forever if it never gets ready.
+constexpr u64 BUSY_LIMIT_MS = 30 * 1000;
+static void shut_down_chip() {
+    shutdown_step = 1;
+    u64 start = osGetTime();
+    while (chip_command(IPC_MakeHeader(0x9, 1, 2), true) == MVD_STATUS_BUSY &&
+           osGetTime() - start < BUSY_LIMIT_MS) {
+        svcSleepThread(1000 * 1000);
+    }
+    shutdown_step = 2;
+    chip_command(IPC_MakeHeader(0x1C, 0, 0));
+    shutdown_step = 3;
+    chip_command(IPC_MakeHeader(0x19, 0, 0));
+    shutdown_step = 4;
+    chip_command(IPC_MakeHeader(0x7, 0, 0));
+    shutdown_step = 5;
+    chip_command(IPC_MakeHeader(0x2, 0, 0));
+    // Without a connection, this only frees libctru's memory
+    svcCloseHandle(mvdstdHandle);
+    mvdstdHandle = 0;
+    mvdstdExit();
+    shutdown_step = 0;
+}
+
 static void shut_down(void *buffers_in) {
     auto buffers = static_cast<UnusedBuffers *>(buffers_in);
-    mvdstdExit();
+    shut_down_chip();
     // Not earlier, as the chip may still use them
     linearFree(buffers->nal_units);
     linearFree(buffers->picture);
@@ -66,13 +109,46 @@ void start_video_chip_shutdown() {
     unused_buffers = nullptr;
 }
 
-static void wait_for_shutdown() {
+// Closing the app from the HOME Menu while the chip was shutting down once hung
+// forever, so do not wait longer than it can reasonably take.
+constexpr u64 SHUTDOWN_LIMIT_NS = 15ULL * 1000 * 1000 * 1000;
+
+// Returns false if the chip does not come to an end. After that, only somebody
+// who says how long to wait has to wait again.
+static bool wait_for_shutdown(int seconds = 0) {
+    static bool gave_up = false;
     start_video_chip_shutdown();
-    if (shutdown_thread != nullptr) {
-        threadJoin(shutdown_thread, U64_MAX);
-        threadFree(shutdown_thread);
-        shutdown_thread = nullptr;
+    if (shutdown_thread == nullptr) {
+        return true;
     }
+    u64 limit = seconds > 0 ? seconds * 1000ULL * 1000 * 1000
+                : gave_up   ? 0
+                            : SHUTDOWN_LIMIT_NS;
+    // A timeout is a positive code, so compare with 0 exactly
+    if (threadJoin(shutdown_thread, limit) != 0) {
+        gave_up = true;
+        return false;
+    }
+    threadFree(shutdown_thread);
+    shutdown_thread = nullptr;
+    gave_up = false;
+    return true;
+}
+
+static void shut_down_at_exit() { wait_for_shutdown(); }
+
+bool finish_video_chip_shutdown(int seconds) {
+    start_video_chip_shutdown();
+    if (shutdown_thread != nullptr && threadJoin(shutdown_thread, 0) != 0) {
+        printf("\nOne moment, the video chip is shutting down...\n");
+    }
+    return wait_for_shutdown(seconds);
+}
+
+void print_video_chip_error() {
+    printf("The video chip does not answer (step %d).\n"
+           "Restart the 3DS. The game stays open on the PC.\n",
+           shutdown_step.load());
 }
 
 MvdDecoder::MvdDecoder(int videoFormat, int width, int height, int redrawRate,
@@ -85,7 +161,10 @@ MvdDecoder::MvdDecoder(int videoFormat, int width, int height, int redrawRate,
         throw std::runtime_error("Unsupported hardware");
     }
 
-    wait_for_shutdown();
+    if (!wait_for_shutdown()) {
+        print_video_chip_error();
+        throw std::runtime_error("The video chip does not answer");
+    }
 
     // Calculate required buffer size
     MVDSTD_CalculateWorkBufSizeConfig config = {
@@ -109,8 +188,9 @@ MvdDecoder::MvdDecoder(int videoFormat, int width, int height, int redrawRate,
     status = mvdstdInit(MVDMODE_VIDEOPROCESSING, MVD_INPUT_H264,
                         MVD_OUTPUT_BGR565, size, NULL);
     if (status) {
+        // It cleaned up itself. mvdstdExit would make libctru count wrongly, so
+        // that the next mvdstdInit does nothing.
         fprintf(stderr, "mvdstdInit failed: %d\n", status);
-        mvdstdExit();
         throw std::runtime_error("mvdstdInit failed");
     }
 
@@ -144,7 +224,7 @@ MvdDecoder::MvdDecoder(int videoFormat, int width, int height, int redrawRate,
 MvdDecoder::~MvdDecoder() {
     y2rExit();
 
-    static bool waits_at_exit = atexit(wait_for_shutdown) == 0;
+    static bool waits_at_exit = atexit(shut_down_at_exit) == 0;
     unused_buffers = new UnusedBuffers{nal_unit_buffer, rgb_img_buffer};
     if (!waits_at_exit) {
         wait_for_shutdown();

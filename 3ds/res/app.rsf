@@ -206,6 +206,7 @@ AccessControlInfo:
    - ndm:u
    - nwm::EXT
    - nwm::UDS
+   - ptm:u
    - soc:U
    - ssl:C
    - y2r:u
@@ -238,5 +239,6 @@ SystemControlInfo:
     ndm: 0x0004013000002b02
     nwm: 0x0004013000002d02
     ps: 0x0004013000003102
+    ptm: 0x0004013000002202
     socket: 0x0004013000002e02
     ssl: 0x0004013000002f02

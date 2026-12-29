@@ -28,7 +28,7 @@ This is a modified version of [Moonlight-N3DS](https://github.com/zoeyjodon/moon
 | Choosing and switching games on the 3DS | A real New 3DS XL |
 | Typing on Cemu's pop-up keyboard by touch | A real New 3DS XL |
 | Microphone, for games where you blow or talk | A real New 3DS XL |
-| Playing away from home through an Android phone | Only a simulation so far |
+| Playing away from home through an Android phone | Tried once with a real New 3DS XL: the stream arrived, with a noticeable delay |
 
 The [list of tested devices](TESTED.md) has the details. If you try another 3DS or PC, please tell us how it went.
 
@@ -99,20 +99,28 @@ After that, it only takes the icon and the **Direct link** switch on the PC, and
 
 - **Buttons** are the same as on the GamePad. START is +, and SELECT is −.
 - **HOME** opens a menu on the touch screen. **WII U** goes back to the game, **GAMES** leads to the list of games, and **GAMEPAD** has areas that press the sticks. **MICROPHONE** switches the microphone on and off. Press HOME again for the 3DS's own HOME Menu.
-- **The game keeps running** while you look at the list, and when the 3DS loses the connection. Choosing another game closes it, so save first.
+- **The game pauses** while no 3DS shows it: when you look at the list, close the 3DS, or lose the connection. It stays open on the PC and goes on where it was. After you open the 3DS again, the app connects by itself, which can take a few seconds. Choosing another game closes it, and so does **close** below the list, which saves power on the PC. Save first. The PC stays awake for an hour meanwhile, and then goes to sleep if nobody uses it. After that, wake it up yourself before you open the 3DS.
+- **Status line on the 3DS** is a switch in the PC's window. It shows the PC's battery, its hottest part, the quality of the direct link and the time below the GamePad picture.
+- **When the PC's battery runs low,** the 3DS shows a warning at 20% and 10%. At 5%, the PC goes to sleep after a minute if a game is open, and keeps the game in memory. Save your game before that, and charge the PC soon.
 - **New games** appear in the list by themselves while nobody is playing. If the list is already open on the 3DS, leave it with B and open it again.
-- **On the PC,** you can close the window, and everything keeps running. Click the icon to get it back. A small icon in the top bar has the most important switches, too. GNOME only shows it with the extension [AppIndicator](https://extensions.gnome.org/extension/615/appindicator-support/). There you can stop everything, or turn the screen off and lock the PC while you play. The PC stays awake during a stream and for 15 minutes after it. Closing a laptop's lid puts it to sleep, unless you switch on **Stay awake with the lid closed** first. That counts once: after you open the lid again, it goes off. Don't put the PC in a bag meanwhile, because it could get hot. Without the icon, use `host/lid.sh on`.
+- **On the PC,** you can close the window, and everything keeps running. Click the icon to get it back. A small icon in the top bar has the most important switches, too. GNOME only shows it with the extension [AppIndicator](https://extensions.gnome.org/extension/615/appindicator-support/). There you can stop everything, or turn the screen off and lock the PC while you play. The PC stays awake during a stream and for 15 minutes after it. Closing a laptop's lid puts it to sleep, unless you switch on **Stay awake with the lid closed** first. That counts once: after you open the lid again, it goes off. When a part of the PC gets hot (from 70 °C for the processor), the 3DS shows a warning above the game. If the PC gets too hot, it goes to sleep and keeps the game in memory. With `asusctl` on the PC, it also tries out whether the fans help, and rests them if they don't, as in a closed bag. It can't measure the heat of the battery or the case, so don't leave it in a bag unattended. Without the icon, use `host/lid.sh on`.
 
 The scripts also work without the icon: `host/hotspot.sh start` and `host/cemu3ds.sh`, and `stop` for each.
 
 ## Other ways to connect
 
 - **Your own Wi-Fi:** click the icon and leave the direct link off. The window shows the PC's address. Choose **new** in the app and enter it. The app remembers it, but your router may give the PC another address later. The PC's firewall has to allow the TCP ports 47984, 47989 and 48010, and the UDP ports 47998 to 48000. The microphone also needs the UDP port 48002, and is [off at first](#known-limits).
-- **Away from home:** `phone/relay.py` is meant to run in [Termux](https://termux.dev) on an Android phone. It passes the stream on from the phone's hotspot to your PC over [Tailscale](https://tailscale.com). Nobody has tried it on a real phone yet.
+- **Away from home:** an Android phone can pass the stream on from its hotspot to your PC. It needs [Tailscale](https://tailscale.com), also on the PC, and [Termux](https://termux.dev).
+  1. In Termux, run `pkg install python`, and then `curl -LO https://github.com/Woff3037/cemu-3ds-stream/raw/main/phone/relay.py`.
+  2. Turn on Tailscale and the phone's hotspot, with 2.4 GHz and WPA2.
+  3. Run `python relay.py` followed by the PC's Tailscale address. It shows an address for the 3DS.
+  4. Connect the 3DS to the hotspot, choose **new** in the app and enter that address.
+
+  The app then uses a smaller stream by itself, which took about 0.7 GB per hour. How quickly the game reacts depends on the phone's reception.
 
 ## Settings
 
-- **On the 3DS:** choose **new**, enter the PC's address, then open **stream settings**. With the direct link, first choose **direct link**, press B in the list of games, and then choose **new** and enter `10.42.73.1`. The settings are saved in `sd:/3ds/moonlight/cemu-3ds-stream.conf`. With `wiiu_mode` off, the app shows other streams like regular Moonlight.
+- **On the 3DS:** choose **new**, enter the PC's address, then open **stream settings**. With the direct link, first choose **direct link**, press B in the list of games, and then choose **new** and enter `10.42.73.1`. `fps`, `bitrate` and `packetsize` are remembered separately for each address, with one entry for all phones. The other settings count everywhere. They are saved in `sd:/3ds/moonlight`, in the files that start with `cemu-3ds-stream`. With `wiiu_mode` off, the app shows other streams like regular Moonlight.
 - **2.4 or 5 GHz:** the hotspot is always on 2.4 GHz, because the 3DS can't use anything else. The PC's own Wi-Fi stays on 5 GHz, if that's what it uses. If the 3DS keeps losing the connection, switch on **Keep this PC on 2.4 GHz** in the icon's window. **This makes the PC's internet slower,** but only while the direct link is on. It should help because the Wi-Fi card then needs only one channel. Without the icon, use `host/hotspot.sh 2.4ghz on`, or `off`.
 - **The password question:** the direct link needs admin rights. Switch on **Do not ask for the password** in the icon's window, and the PC asks one last time, and once more after an update of `host/hotspot.sh`. This puts a protected copy of that script into `/usr/local/libexec`, and a rule into `/etc/polkit-1/rules.d` that lets you run it. **From then on, any program you run can switch the hotspot,** but do nothing else as admin. Switching it off removes both. Without the icon, use `host/hotspot.sh no-password on`, or `off`.
 - **The microphone** has two switches, and both have to be on. One is on the 3DS: press HOME during a game and tap **MICROPHONE**. The other is in the icon's window on the PC, or `host/cemu3ds.sh microphone off`, or `on`. Both work at once, while you play. Even then, the 3DS only records while a game listens.

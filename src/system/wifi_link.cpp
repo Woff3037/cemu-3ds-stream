@@ -15,6 +15,9 @@ void sleep_ms(s64 ms) { svcSleepThread(ms * 1000 * 1000); }
 
 class ConsoleWifi {
   public:
+    explicit ConsoleWifi(const std::string &network = wifi_link::NETWORK)
+        : network(network) {}
+
     // ACU_GetSSID fails without a network. Do not ask ACU_GetStatus: right after
     // joining it does not say "connected" yet, and libctru returns leftover bits
     // with it.
@@ -50,8 +53,8 @@ class ConsoleWifi {
 
     wifi_link::Attempt connect(unsigned mask) {
         if (attempts == 0) {
-            printf("Looking for %s... (B to cancel)\n", wifi_link::NETWORK);
-        } else if (attempts == 1) {
+            printf("Looking for %s... (B to cancel)\n", network.c_str());
+        } else if (attempts == 1 && network == wifi_link::NETWORK) {
             printf("\nThe PC's hotspot is not there yet.\n"
                    "Turn on direct link in Cemu 3DS Stream on the PC,\n"
                    "and this goes on by itself. (B to cancel)\n");
@@ -99,14 +102,26 @@ class ConsoleWifi {
     }
 
   private:
+    std::string network;
     int attempts = 0;
 };
 
 } // namespace
 
-wifi_link::Result wifi_link::join() {
+wifi_link::Result wifi_link::join() { return rejoin(NETWORK); }
+
+wifi_link::Result wifi_link::rejoin(const std::string &network) {
+    ConsoleWifi wifi(network);
+    return join(wifi, network);
+}
+
+std::string wifi_link::current() { return ConsoleWifi().current(); }
+
+void wifi_link::leave() {
     ConsoleWifi wifi;
-    return join(wifi);
+    if (!wifi.current().empty()) {
+        wifi.disconnect();
+    }
 }
 
 bool wifi_link::in_use(const std::string &address) {

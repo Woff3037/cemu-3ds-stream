@@ -8,6 +8,7 @@ Usage: python relay.py PC [--hotspot ADDRESS] [--port 47989]
   PC   the PC's Tailscale address, such as 100.101.102.103
 """
 import argparse
+import array
 import fcntl
 import ipaddress
 import selectors
@@ -20,19 +21,34 @@ import threading
 import time
 
 IDLE_SECONDS = 60
+# The app asks for this page to find out that it plays through a phone, and then uses a smaller
+# stream. See src/system/stream_profile.hpp.
+QUESTION = b"GET /cemu-3ds-relay "
+ANSWER = b"played through a phone"
 
 
 def interfaces():
     """Every network interface that has an IPv4 address."""
-    found = {}
+    # if_nameindex() would be shorter, but Android 11 and newer forbid it.
+    room = array.array("B", bytes(8192))
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        for _, name in socket.if_nameindex():
-            try:
-                reply = fcntl.ioctl(s, 0x8915, struct.pack("256s", name[:15].encode()))
-                found[name] = socket.inet_ntoa(reply[20:24])
-            except OSError:
-                pass
+        reply = fcntl.ioctl(s, 0x8912, struct.pack("iP", len(room), room.buffer_info()[0]))  # SIOCGIFCONF
+    size = 16 + 2 * struct.calcsize("P") + 8  # one entry: the name, then a union
+    found = {}
+    for i in range(0, struct.unpack("iP", reply)[0], size):
+        name = room[i:i + 16].tobytes().split(b"\0")[0].decode()
+        found[name] = socket.inet_ntoa(room[i + 20:i + 24].tobytes())
     return found
+
+
+def internet_address():
+    """The phone's own address in the network that gives it internet."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))  # only looks up the way, sends nothing
+            return s.getsockname()[0]
+        except OSError:
+            return None
 
 
 def find_hotspot():
@@ -41,15 +57,18 @@ def find_hotspot():
     except OSError as err:
         sys.exit(f"Cannot list the network interfaces ({err}).\n"
                  "Look up the hotspot's address with ifconfig and add: --hotspot ADDRESS")
-    names = [n for n in found if n.startswith(("ap", "swlan", "softap", "wlan"))]
-    # With both Wi-Fi and the hotspot on, "wlan0" is usually the Wi-Fi.
+    # The Wi-Fi that the phone is visiting is not the hotspot, and strangers may be in it.
+    internet = internet_address()
+    names = [n for n, address in found.items()
+             if n.startswith(("ap", "swlan", "softap", "wlan")) and address != internet]
     if len(names) > 1:
         names = [n for n in names if n != "wlan0"]
     if len(names) == 1:
         return found[names[0]]
-    print("Which one is the hotspot? Turn it on first, then add: --hotspot ADDRESS")
+    print("Cannot find the phone's hotspot. Turn it on and start this again.\n"
+          "If it is on, find its address in this list and add: --hotspot ADDRESS")
     for name, address in found.items():
-        print(f"  {name:12} {address}")
+        print(f"  {name:12} {address}" + ("  (internet)" if address == internet else ""))
     sys.exit(1)
 
 
@@ -67,11 +86,22 @@ def pump(source, target):
             pass
 
 
-def serve_tcp(listener, pc, port):
+def serve_tcp(listener, pc, port, answers=False):
     def handle(client):
         with client:
+            first = b""
+            if answers:
+                try:
+                    first = client.recv(65536)
+                    if first.startswith(QUESTION):
+                        client.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+                                       % (len(ANSWER), ANSWER))
+                        return
+                except OSError:
+                    return
             try:
                 upstream = socket.create_connection((pc, port), 10)
+                upstream.sendall(first)
             except OSError as err:
                 print(f"Cannot reach the PC on port {port}: {err}. Is Tailscale on?", flush=True)
                 return
@@ -150,7 +180,7 @@ def main():
     try:
         for port in (base - 5, base, base + 21):  # secure requests, requests, stream set-up
             listener = socket.create_server((hotspot, port))
-            threading.Thread(target=serve_tcp, args=(listener, pc, port), daemon=True).start()
+            threading.Thread(target=serve_tcp, args=(listener, pc, port, port == base), daemon=True).start()
         for port in (base + 9, base + 10, base + 11):  # picture, buttons, sound
             listeners[port] = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             bigger_buffers(listeners[port])

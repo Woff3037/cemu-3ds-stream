@@ -34,7 +34,10 @@ The microphone was only tried over the direct link.
 
 ## Phones, for playing away from home
 
-Nobody has tried `phone/relay.py` on a real phone yet. It only ran in a simulation.
+`phone/relay.py` was tried once, in December 2026, with an Android phone on mobile data and a New 3DS XL.
+
+- **Works:** the stream arrived. With the smaller stream that the app now uses through a phone, the delay between PC and phone, there and back, was mostly 0.13 to 0.24 seconds. With the normal one, it was over 2 seconds.
+- **Problem:** one stream broke off after about three minutes, and we don't know why.
 
 ## Add your device
 

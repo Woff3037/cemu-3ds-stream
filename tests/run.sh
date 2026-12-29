@@ -16,4 +16,10 @@ mic=$(sed -n 's/^constexpr int PORT = \([0-9]*\);/\1/p' ../src/audio/microphone.
 [[ $mic == $(( 47989 + 13 )) ]] && grep -qF '+ 13 )) "$mic"' ../host/cemu3ds.sh && grep -q "^ports=.* $mic/udp" ../host/hotspot.sh || { echo "FAIL  microphone port differs"; exit 1; }
 grep -q "^HOTSPOT = \"$(sed -n 's/^ap=//p' ../host/hotspot.sh)\"" ../host/mic_bridge.py || { echo "FAIL  hotspot interface differs"; exit 1; }
 grep -qF "(game open)" ../host/run_sunshine.sh && grep -qF "(game open)" ../libgamestream/client.c || { echo "FAIL  sign for an open game differs"; exit 1; }
-echo "PASS  hotspot script and app agree"
+question=$(sed -n 's/^constexpr char RELAY_QUESTION\[\] = "\(.*\)";/\1/p' ../src/system/stream_profile.hpp)
+answer=$(sed -n 's/^constexpr char RELAY_ANSWER\[\] = "\(.*\)";/\1/p' ../src/system/stream_profile.hpp)
+[[ -n $question && -n $answer ]] && grep -qxF "ANSWER = b\"$answer\"" ../phone/relay.py && grep -qF "QUESTION = b\"GET /$question \"" ../phone/relay.py || { echo "FAIL  question for the phone relay differs"; exit 1; }
+echo "PASS  hotspot script, phone relay and app agree"
+python3 -B test_relay.py
+python3 -B test_heat.py
+python3 -B test_status.py

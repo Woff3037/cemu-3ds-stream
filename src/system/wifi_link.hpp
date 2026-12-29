@@ -31,13 +31,14 @@ enum class Attempt { FINISHED, TIMED_OUT, CANCELLED };
 //   std::string saved(int i)       name of saved connection i, or ""
 //   void disconnect()              leaves the network in use
 //   Attempt connect(unsigned mask) joins one of the allowed connections
-template <class Wifi> Result join(Wifi &wifi) {
-    if (wifi.current() == NETWORK) {
+template <class Wifi>
+Result join(Wifi &wifi, const std::string &network = NETWORK) {
+    if (wifi.current() == network) {
         return Result::CONNECTED;
     }
 
     int slot = 0;
-    while (slot < SAVED_CONNECTIONS && wifi.saved(slot) != NETWORK) {
+    while (slot < SAVED_CONNECTIONS && wifi.saved(slot) != network) {
         slot++;
     }
     if (slot == SAVED_CONNECTIONS) {
@@ -55,7 +56,7 @@ template <class Wifi> Result join(Wifi &wifi) {
         if (wifi.connect(1u << bit) == Attempt::CANCELLED) {
             return Result::CANCELLED;
         }
-        if (wifi.current() == NETWORK) {
+        if (wifi.current() == network) {
             return Result::CONNECTED;
         }
     }
@@ -70,6 +71,12 @@ template <class Wifi> bool in_use(Wifi &wifi, const std::string &address) {
 
 // The same with the console's real Wi-Fi. B cancels. Close all sockets first.
 Result join();
+// The same for any saved network, after sleep mode
+Result rejoin(const std::string &network);
+std::string current();
+// The name of the network can be out of date after sleep mode. This makes sure
+// that join() connects again.
+void leave();
 bool in_use(const std::string &address);
 
 } // namespace wifi_link

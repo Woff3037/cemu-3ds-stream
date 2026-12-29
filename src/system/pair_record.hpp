@@ -23,6 +23,8 @@
 #define MOONLIGHT_3DS_PATH "/3ds/moonlight"
 // Our own settings, so that neither app changes the other's
 #define CONFIG_FILE_PATH MOONLIGHT_3DS_PATH "/cemu-3ds-stream.conf"
+// See stream_profile.hpp
+#define PROFILES_FILE_PATH MOONLIGHT_3DS_PATH "/cemu-3ds-stream-sizes.conf"
 
 #ifdef __cplusplus
 #include <string>

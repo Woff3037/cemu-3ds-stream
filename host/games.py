@@ -4,6 +4,7 @@
 games.py list FOLDER   finds the games and writes FOLDER/apps.json, the list that
                        Sunshine shows on the 3DS. Prints "changed" if it is new.
 games.py play FOLDER ID   asks the running cemu3ds.sh to switch to that game.
+games.py close FOLDER     asks it to close the game, if a 3DS wants that.
 
 Games are looked for in ~/Games/roms/wiiu and in the game folders set in Cemu, or
 only in $CEMU3DS_GAMES (folders separated by colons) if that is set.
@@ -12,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import socket
 import sys
 import unicodedata
 import xml.etree.ElementTree as ET
@@ -96,9 +98,10 @@ def list_games(state):
 
     me = Path(__file__).resolve()
     # Sunshine only passes the choice on. It does not run the game itself, so the
-    # game survives when Sunshine restarts or the 3DS goes away.
+    # game survives when Sunshine restarts or the 3DS goes away. "undo" is for "quit" on the 3DS.
     text = json.dumps({"env": {}, "apps": [
-        {"name": name, "prep-cmd": [{"do": f'"{me}" play "{state}" {key}', "undo": ""}]}
+        {"name": name, "prep-cmd": [{"do": f'"{me}" play "{state}" {key}',
+                                     "undo": f'"{me}" close "{state}"'}]}
         for name, key in apps]}, indent=2)
     (state / "games.json").write_text(json.dumps({key: path for key, (_, path) in games.items()}, indent=2))
     apps_file = state / "apps.json"
@@ -107,11 +110,25 @@ def list_games(state):
         print("changed")
 
 
-def play(state, key):
-    path = "" if key == "none" else json.loads((state / "games.json").read_text())[key]
+def tell(wish):
     fd = os.open(CONTROL, os.O_WRONLY | os.O_NONBLOCK)  # fails at once if nobody listens
-    os.write(fd, (path + "\n").encode())
+    os.write(fd, (wish + "\n").encode())
     os.close(fd)
+
+
+def play(state, key):
+    tell("" if key == "none" else json.loads((state / "games.json").read_text())[key])
+
+
+def close(state):
+    """Sunshine also asks for this when it ends or restarts. By then, it does not listen any more,
+    and the game has to stay open."""
+    port = re.search(r"^port *= *(\d+)", (state / "sunshine.conf").read_text(), re.M)
+    try:
+        socket.create_connection(("127.0.0.1", int(port[1]) if port else 47989), 2).close()
+    except OSError:
+        return
+    tell("close")
 
 
 if __name__ == "__main__":
@@ -119,5 +136,7 @@ if __name__ == "__main__":
         list_games(Path(sys.argv[2]).resolve())
     elif len(sys.argv) == 4 and sys.argv[1] == "play":
         play(Path(sys.argv[2]), sys.argv[3])
+    elif len(sys.argv) == 3 and sys.argv[1] == "close":
+        close(Path(sys.argv[2]))
     else:
         sys.exit(__doc__)

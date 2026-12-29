@@ -850,6 +850,18 @@ int gs_refresh(PSERVER_DATA server) {
   return ret;
 }
 
+bool gs_page_says(PSERVER_DATA server, const char *page, const char *text) {
+  char url[4096];
+  snprintf(url, sizeof(url), "http://%s:%u/%s", server->serverInfo.address, server->httpPort, page);
+  PHTTP_DATA data = http_create_data();
+  if (data == NULL)
+    return false;
+
+  bool same = http_request(url, data) == GS_OK && data->size == strlen(text) && memcmp(data->memory, text, data->size) == 0;
+  http_free_data(data);
+  return same;
+}
+
 void gs_cleanup() {
   if (cert != NULL)
     X509_free(cert);

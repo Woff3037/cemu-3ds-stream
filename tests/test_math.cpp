@@ -1,6 +1,8 @@
 #include "../src/audio/microphone_switch.hpp"
 #include "../src/input/motion.hpp"
+#include "../src/system/lid.hpp"
 #include "../src/system/open_game.hpp"
+#include "../src/system/stream_profile.hpp"
 #include "../src/system/wifi_link.hpp"
 #include "../src/wiiu_layout.hpp"
 #include <cstdio>
@@ -105,6 +107,10 @@ static void test_wifi_link() {
     }
     check(all, "link: waits for a hotspot that starts later");
 
+    FakeWifi woken{{"Home", pc}, {"Home", pc}};
+    check(join(woken, "Home") == Result::CONNECTED && woken.network == "Home",
+          "link: finds any other saved network again after sleep mode");
+
     FakeWifi cancelled{{"Home", pc}, {"Home", pc}};
     cancelled.cancel = true;
     check(join(cancelled) == Result::CANCELLED && cancelled.attempts == 1,
@@ -138,6 +144,45 @@ static void test_microphone() {
           "microphone: says when it is on, exposed, or refused by the PC");
 }
 
+static void test_stream_profile() {
+    using namespace stream_profile;
+    auto home = place(false, "192.168.1.5", 47989);
+    auto phone = place(true, "192.168.43.1", 47989);
+    check(find({}, home, false) == NORMAL && find({}, phone, true) == PHONE,
+          "size: normal at home, small through a phone");
+    check(phone == place(true, "10.1.2.3", 47989) &&
+              home != place(false, "192.168.1.6", 47989),
+          "size: one entry for every phone address, one for each PC address");
+
+    Profiles saved = {{phone, {30, 800, 1024}}, {home, {60, 5000, 1392}}};
+    std::stringstream file;
+    write(file, saved);
+    auto loaded = read(file);
+    check(loaded == saved && find(loaded, phone, true).bitrate == 800 &&
+              find(loaded, home, false).bitrate == 5000 &&
+              find(loaded, "10.42.73.1:47989", false) == NORMAL,
+          "size: changes come back, and only where they were made");
+
+    std::stringstream broken("\n" + phone + " 0 0 0\n" + home +
+                             " x\nother 30 900 1024\r\n");
+    loaded = read(broken);
+    check(loaded.size() == 1 && loaded["other"].packet_size == 1024,
+          "size: skips broken lines");
+}
+
+static void test_lid() {
+    lid::Watch watch;
+    bool open = watch.update(false, 1000), at_once = watch.update(true, 1100);
+    check(!open && !at_once && !watch.update(true, 1599) &&
+              watch.update(true, 1600),
+          "lid: counts as closed after half a second");
+    lid::Watch bumped;
+    bumped.update(true, 1000);
+    bumped.update(false, 1300);
+    check(!bumped.update(true, 1600) && !bumped.update(true, 2000),
+          "lid: a short bump does not end the game");
+}
+
 static void test_open_game() {
     const std::vector<int> ids{7, 8};
     const std::vector<std::string> names{"Mario", "Zelda"};
@@ -156,6 +201,8 @@ int main() {
     test_wifi_link();
     test_microphone();
     test_open_game();
+    test_lid();
+    test_stream_profile();
 
     // --- touch
     auto top_left = wiiu::touch_to_stick(0, wiiu::PAD_Y);

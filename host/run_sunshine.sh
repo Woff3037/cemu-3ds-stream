@@ -23,12 +23,16 @@ pause() { sleep "$1" & wait $!; }
 
 # The PC does not notice that somebody plays on the 3DS, and would fall asleep. Wait a while
 # after a stream, too: a PC that nobody touched for long sleeps the moment it is allowed to,
-# and that must not happen when the 3DS only lost its connection.
-stay_awake=900
-awake= awake_until=0
+# and that must not happen when the 3DS only lost its connection. With an open game, somebody
+# probably closed the 3DS for a break, and it can only come back while this PC is awake.
+stay_awake=900 stay_awake_with_game=3600
+paused=${XDG_RUNTIME_DIR:-}/cemu-3ds-stream/paused
+awake= last_stream=
 keep_awake() {
-  if streaming; then awake_until=$(( SECONDS + stay_awake )); fi
-  if (( SECONDS >= awake_until )); then
+  local limit=$stay_awake
+  if streaming; then last_stream=$SECONDS; fi
+  if [[ -e $paused ]]; then limit=$stay_awake_with_game; fi
+  if [[ -z $last_stream ]] || (( SECONDS >= last_stream + limit )); then
     [[ -z $awake ]] || kill "$awake" 2>/dev/null
     awake=
   elif [[ -z $awake ]] && command -v gnome-session-inhibit > /dev/null; then
@@ -55,6 +59,7 @@ while true; do
     rounds=$(( rounds + 1 )) reason=
     if (( misses >= 2 )); then reason="Sunshine is stuck"; fi
     if (( rounds % 4 == 0 )) && ! streaming && new_games; then reason="The list of games changed"; fi
+    if [[ $name == *"(game open)" && $("$here/cemu3ds.sh" status) != playing ]]; then reason="The game was closed"; fi
     if [[ -n $reason ]] && ! streaming; then
       echo "$(date +%T) $reason, restarting Sunshine"
       kill $pid; for _ in {1..20}; do kill -0 $pid 2>/dev/null || break; pause 0.2; done

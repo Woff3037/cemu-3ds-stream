@@ -23,8 +23,10 @@
 #include "config.hpp"
 #include "input/n3ds_input.hpp"
 #include "system/dispatcher.hpp"
+#include "system/lid.hpp"
 #include "system/n3ds_connection.hpp"
 #include "system/pair_record.hpp"
+#include "system/stream_profile.hpp"
 #include "system/wifi_link.hpp"
 #include "video/video.hpp"
 #include "wiiu_layout.hpp"
@@ -39,6 +41,7 @@
 #include <algorithm>
 #include <arpa/inet.h>
 #include <exception>
+#include <fstream>
 #include <malloc.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -61,8 +64,17 @@
 #define MAX_MENU_ROWS 16
 
 #define DIRECT_LINK "direct link (PC hotspot)"
+#define CLOSE_APP "close the app"
 
 static u32 *SOC_buffer = NULL;
+
+// aptMainLoop for the menus. It opens the HOME Menu if HOME was pressed.
+static bool menu_main_loop() {
+    if (aptShouldJumpToHome()) {
+        finish_video_chip_shutdown();
+    }
+    return aptMainLoop();
+}
 
 static inline void wait_for_button(std::string prompt = "") {
     if (prompt.empty()) {
@@ -70,7 +82,7 @@ static inline void wait_for_button(std::string prompt = "") {
     } else {
         printf("\n%s\n", prompt.c_str());
     }
-    while (aptMainLoop()) {
+    while (menu_main_loop()) {
         gfxSwapBuffers();
         gfxFlushBuffers();
         gspWaitForVBlank();
@@ -103,7 +115,7 @@ static int console_selection_prompt(std::string prompt,
                                     int default_idx) {
     int option_idx = default_idx;
     int last_option_idx = -1;
-    while (aptMainLoop()) {
+    while (menu_main_loop()) {
         if (option_idx != last_option_idx) {
             consoleClear();
             if (!prompt.empty()) {
@@ -184,10 +196,14 @@ static std::string prompt_for_address() {
     auto address_list = list_paired_addresses();
     address_list.insert(address_list.begin(), DIRECT_LINK);
     address_list.push_back("new");
+    address_list.push_back(CLOSE_APP);
     int idx =
         console_selection_prompt("Select a server address", address_list, 0);
     if (idx < 0) {
         return "";
+    } else if (address_list[idx] == CLOSE_APP) {
+        finish_video_chip_shutdown();
+        exit(0);
     } else if (address_list[idx] != "new") {
         return address_list[idx];
     }
@@ -197,6 +213,7 @@ static std::string prompt_for_address() {
     char *addr_buff = (char *)malloc(MAX_INPUT_CHAR);
     swkbdInit(&swkbd, SWKBD_TYPE_NORMAL, 3, -1);
     swkbdSetHintText(&swkbd, "Address of host to connect to");
+    finish_video_chip_shutdown();
     swkbdInputText(&swkbd, addr_buff, MAX_INPUT_CHAR);
     std::string addr_string = std::string(addr_buff);
     free(addr_buff);
@@ -238,12 +255,50 @@ static int prompt_for_int(std::string initial_text) {
     SwkbdState swkbd;
     swkbdInit(&swkbd, SWKBD_TYPE_NUMPAD, 1, 8);
     swkbdSetInitialText(&swkbd, initial_text.c_str());
+    finish_video_chip_shutdown();
     swkbdInputText(&swkbd, setting_buff, MAX_INPUT_CHAR);
     std::string setting_str = std::string(setting_buff);
 
     free(setting_buff);
     trim(setting_str);
     return std::stoi(setting_str);
+}
+
+// Where we are connected to, and so which size of the stream counts
+static std::string stream_place;
+static bool relayed = false;
+
+static stream_profile::Profile stream_size(PCONFIGURATION config) {
+    return {config->stream.fps, config->stream.bitrate,
+            config->stream.packetSize};
+}
+
+static stream_profile::Profiles load_profiles() {
+    std::ifstream file(PROFILES_FILE_PATH);
+    return stream_profile::read(file);
+}
+
+static void use_profile(PCONFIGURATION config, PSERVER_DATA server) {
+    relayed = gs_page_says(server, stream_profile::RELAY_QUESTION,
+                           stream_profile::RELAY_ANSWER);
+    stream_place =
+        stream_profile::place(relayed, config->address, config->port);
+    auto size = stream_profile::find(load_profiles(), stream_place, relayed);
+    config->stream.fps = size.fps;
+    config->stream.bitrate = size.bitrate;
+    config->stream.packetSize = size.packet_size;
+}
+
+static void save_profile(PCONFIGURATION config) {
+    auto profiles = load_profiles();
+    auto size = stream_size(config);
+    // Do not write down what is normal here anyway
+    if (size == stream_profile::find(profiles, stream_place, relayed)) {
+        return;
+    }
+    profiles[stream_place] = size;
+    std::ofstream file(PROFILES_FILE_PATH);
+    stream_profile::write(file, profiles);
 }
 
 static void prompt_for_stream_settings(PCONFIGURATION config) {
@@ -267,7 +322,10 @@ static void prompt_for_stream_settings(PCONFIGURATION config) {
     };
     int idx = 0;
     while (1) {
-        std::string prompt = "Select a setting";
+        std::string prompt =
+            "Select a setting\n\n"
+            "fps, bitrate and packetsize only count\nfor " +
+            (relayed ? "playing through a phone" : stream_place) + "\n";
         if (config->stream.width % GSP_SCREEN_HEIGHT_TOP &&
             config->stream.width % GSP_SCREEN_HEIGHT_BOTTOM) {
             prompt += "\n\nWARNING: Using an unsupported width may "
@@ -344,6 +402,7 @@ static void prompt_for_stream_settings(PCONFIGURATION config) {
     // Update the config file
     char *config_file_path = (char *)CONFIG_FILE_PATH;
     config_save(config_file_path, config);
+    save_profile(config);
 }
 
 static void init_3ds() {
@@ -361,6 +420,7 @@ static void init_3ds() {
     osSetSpeedupEnable(true);
     aptSetSleepAllowed(false);
     aptInit();
+    lid::init();
 
     SOC_buffer = (u32 *)memalign(SOC_ALIGN, SOC_BUFFERSIZE);
     status = socInit(SOC_buffer, SOC_BUFFERSIZE);
@@ -419,6 +479,34 @@ static bool open_direct_link() {
     return false;
 }
 
+// Closes the open game on the PC, see host/games.py
+static bool close_game(PCONFIGURATION config, PSERVER_DATA server, int id) {
+    printf("Closing the game...\n");
+    bool forgotten = server->currentGame == 0;
+    if (forgotten) {
+        // Sunshine had to restart, and only closes a game that it started. This
+        // does not start a second one, as the PC continues the open game.
+        auto stream = config->stream;
+        if (gs_start_app(server, &stream, id, config->sops, config->localaudio,
+                         1) < 0) {
+            return false;
+        }
+    }
+    if (gs_quit_app(server) != GS_OK) {
+        return false;
+    }
+    // Then Sunshine restarts once more, to forget about the open game
+    for (int i = 0; forgotten && i < 20; i++) {
+        svcSleepThread(1000LL * 1000 * 1000);
+        if (gs_refresh(server) == GS_OK && !server->gameOpen) {
+            break;
+        }
+    }
+    server->currentGame = 0;
+    server->gameOpen = false;
+    return true;
+}
+
 // Returns -1 to go back. Closes the running game if another one is picked.
 static int prompt_for_game(PCONFIGURATION config, PSERVER_DATA server,
                            PAPP_LIST &games) {
@@ -449,10 +537,30 @@ static int prompt_for_game(PCONFIGURATION config, PSERVER_DATA server,
                    : last != app_names.end() ? last - app_names.begin()
                                              : 0;
     while (true) {
-        selected = console_selection_prompt("Select a game", app_names,
-                                            selected);
+        auto entries = app_names;
+        if (open >= 0) {
+            entries.push_back("close " + app_names[open]);
+        }
+        selected =
+            console_selection_prompt("Select a game", entries, selected);
         if (selected < 0) {
             return -1;
+        }
+        if (selected == (int)app_names.size()) {
+            selected = open;
+            if (console_selection_prompt("Anything you have not saved in\n" +
+                                             app_names[open] + "\nis lost.\n",
+                                         {"keep it open", "close it"}, 0) != 1) {
+                continue;
+            }
+            if (!close_game(config, server, app_ids[open])) {
+                printf("Can't close the game: %s\n", gs_error);
+                wait_for_button();
+                return -1;
+            }
+            running = 0;
+            open = -1;
+            continue;
         }
         if (open < 0 || selected == open ||
             console_selection_prompt("This closes " + app_names[open] +
@@ -501,6 +609,9 @@ static inline void input_loop(void *input_handler_in) {
     }
 }
 
+// The last stream ended because the lid was closed
+static bool ended_by_lid = false;
+
 static inline void stream_loop(PCONFIGURATION config,
                                N3dsConnectionListener *connection_listener,
                                std::shared_ptr<N3dsInput> input_handler) {
@@ -515,10 +626,20 @@ static inline void stream_loop(PCONFIGURATION config,
     threadCreate(dispatch_loop, nullptr, stack_size, priority, -1, true);
 
     // Run the main connection loop
+    lid::Watch watch;
+    u64 next_look = 0;
     while (!connection_listener->is_connection_closed() && aptMainLoop()) {
         gspWaitForAnyEvent();
         if (aptShouldClose()) {
             connection_listener->connection_terminated(0);
+        }
+        u64 now = osGetTime();
+        if (now >= next_look) {
+            next_look = now + 100;
+            if (watch.update(lid::is_closed(), now)) {
+                ended_by_lid = true;
+                connection_listener->connection_terminated(0);
+            }
         }
     }
 }
@@ -645,6 +766,7 @@ static int init_server(CONFIGURATION *config, SERVER_DATA *server) {
     printf("Server codec flags: 0x%x\n",
            server->serverInfo.serverCodecModeSupport);
 
+    use_profile(config, server);
     if (server->paired) {
         remember_address(config);
     } else {
@@ -684,17 +806,66 @@ static void start_stream(CONFIGURATION *config, SERVER_DATA *server,
     }
 }
 
+// Sleeps while the lid is closed, and connects to the PC again afterwards
+static bool sleep_and_reconnect(CONFIGURATION *config, SERVER_DATA *server) {
+    std::string network = wifi_link::current();
+    // Falling asleep while the chip shuts down might be what once left it stuck,
+    // so be patient. The lid is closed anyway.
+    finish_video_chip_shutdown(60);
+    lid::sleep_until_open();
+    consoleClear();
+    printf("Welcome back!\n");
+    if (!finish_video_chip_shutdown(15)) {
+        print_video_chip_error();
+        return false;
+    }
+
+    // The Wi-Fi was off, and needs a moment. Sockets do not survive that.
+    bool ready = false;
+    http_set_timeout_s(8);
+    for (int i = 0; i < 4 && !ready && !aptShouldClose(); i++) {
+        socExit();
+        if (i > 0) {
+            wifi_link::leave();
+        }
+        auto result = network.empty() ? wifi_link::Result::CONNECTED
+                                      : wifi_link::rejoin(network);
+        if (R_FAILED(socInit(SOC_buffer, SOC_BUFFERSIZE)) ||
+            result != wifi_link::Result::CONNECTED) {
+            break;
+        }
+        ready = init_server(config, server) == 0 && server->paired;
+    }
+    http_set_timeout_s(60);
+    return ready;
+}
+
 // Shows the PC's games, and comes back here after each stream to switch games
 static void action_stream(CONFIGURATION *config, SERVER_DATA *server) {
     PAPP_LIST games = NULL; // Loaded once, as that takes more than a second
-    while (aptMainLoop()) {
-        int appId = prompt_for_game(config, server, games);
+    int same_game = -1; // Goes on without asking, after the lid was closed
+    while (menu_main_loop()) {
+        int appId = same_game != -1 ? same_game
+                                    : prompt_for_game(config, server, games);
+        same_game = -1;
         if (appId == -1) {
             return;
         }
+        ended_by_lid = false;
         start_stream(config, server, appId);
 
         consoleClear();
+        if (ended_by_lid) {
+            start_video_chip_shutdown();
+            if (!sleep_and_reconnect(config, server)) {
+                wait_for_button();
+                return;
+            }
+            if (server->currentGame == appId || server->gameOpen) {
+                same_game = appId;
+            }
+            continue;
+        }
         bool ready = gs_refresh(server) == GS_OK ||
                      (init_server(config, server) == 0 && server->paired);
         start_video_chip_shutdown();
@@ -755,7 +926,7 @@ int main_loop(int argc, char *argv[]) {
     CONFIGURATION config;
     config_parse(argc, argv, &config);
 
-    while (aptMainLoop()) {
+    while (menu_main_loop()) {
         auto address_string = prompt_for_address();
         if (address_string.empty()) {
             continue;
@@ -788,7 +959,7 @@ int main_loop(int argc, char *argv[]) {
             continue;
         }
 
-        while (aptMainLoop()) {
+        while (menu_main_loop()) {
             std::string action = prompt_for_action(&server);
             if (action.empty()) {
                 break;
@@ -809,6 +980,12 @@ int main_loop(int argc, char *argv[]) {
                 wait_for_button();
                 break;
             } else if (strcmp("quit stream", config.action) == 0) {
+                if (console_selection_prompt(
+                        "This closes the open game on the PC.\n"
+                        "Anything you have not saved in it is lost.\n",
+                        {"keep it open", "close it"}, 0) != 1) {
+                    continue;
+                }
                 action_quit_stream(&server);
                 wait_for_button();
                 break;

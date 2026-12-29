@@ -109,4 +109,8 @@ extern DECODER_RENDERER_CALLBACKS decoder_callbacks_n3ds_mvd;
 // To call after a stream, once nothing has to be sent or received any more, as
 // the network hangs in the meantime. Happens in the background.
 void start_video_chip_shutdown();
+// To call before anything pauses the app, such as the HOME Menu. Returns false
+// if the chip is still not done after that many seconds, 0 is the usual limit.
+bool finish_video_chip_shutdown(int seconds = 0);
+void print_video_chip_error();
 extern DECODER_RENDERER_CALLBACKS decoder_callbacks_mock;

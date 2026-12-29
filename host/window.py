@@ -22,6 +22,7 @@ RUN = Path(os.environ["XDG_RUNTIME_DIR"]) / "cemu-3ds-stream"
 TITLE = "Cemu 3DS Stream"
 APP_ID = "io.github.woff3037.Cemu3dsStream"  # as in desktop.sh
 LID = "Stay awake with the lid closed"
+STATUS = "Status line on the 3DS"
 SWITCH_3DS = "The 3DS has its own switch: HOME, then MICROPHONE."
 
 
@@ -39,13 +40,20 @@ def own_address():
     return address and address[1]
 
 
+def sound_works():
+    log = RUN / "sound.out"  # from sound.sh
+    return not (log.exists() and re.search(r"^sound: (no answer|stopped)", log.read_text(), re.M))
+
+
 def look():
     """What is going on right now"""
     link = script("hotspot.sh", "status")[1].startswith("Network")
     microphone = script("cemu3ds.sh", "microphone")[1]
-    return {"host": script("cemu3ds.sh", "status")[1], "link": link, "address": None if link else own_address(),
+    return {"host": script("cemu3ds.sh", "status")[1], "sound": sound_works(), "paused": (RUN / "paused").exists(), "link": link,
+            "address": None if link else own_address(),
             "microphone": microphone == "anywhere" or microphone == "on" and link,
             "only_2ghz": script("hotspot.sh", "2.4ghz")[1] == "on", "lid": script("lid.sh", "status")[1],
+            "status_line": script("cemu3ds.sh", "status-line")[1] == "on",
             "no_password": script("hotspot.sh", "no-password")[1] == "on"}
 
 
@@ -80,6 +88,10 @@ def hotspot(*args):
 
 
 def start_link():
+    code, missing, _ = script("needs.sh", "nmcli:NetworkManager", "pkexec:polkit", "iw:iw", "nft:nftables",
+                              "wpa_supplicant:wpa_supplicant", "dnsmasq:dnsmasq")
+    if code:
+        return missing
     return hotspot("start", str(RUN / "lock"))
 
 
@@ -91,6 +103,7 @@ class Window(Adw.ApplicationWindow):
         self.changes = 0      # so that an older look at the state does not count any more
         self.now = None
         self.waited = 0       # seconds since the last look
+        self.problem = None   # why the last start failed
 
         self.heading = Gtk.Label(css_classes=["title-2"], wrap=True, justify=Gtk.Justification.CENTER)
         self.text = Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER)
@@ -103,7 +116,10 @@ class Window(Adw.ApplicationWindow):
                                      "This PC's internet is slower while the link is on.", self.change_2ghz)
         self.microphone = self.switch("Microphone", "", self.change_microphone)
         self.lid = self.switch(LID, "Only once: when you open the lid again, this goes off. "
-                               "Do not put the PC in a bag meanwhile, it could get hot.", self.change_lid)
+                               "If this PC gets too hot meanwhile, it goes to sleep.", self.change_lid)
+
+        self.status_line = self.switch(STATUS, "This PC's battery and heat, the direct link and the time, below the "
+                                       "GamePad picture.", self.change_status_line)
 
         blank = Gtk.Button(label="Turn the screen off", css_classes=["pill"], hexpand=True)
         blank.connect("clicked", lambda _: self.work(lambda: script("desktop.sh", "blank")))
@@ -117,7 +133,7 @@ class Window(Adw.ApplicationWindow):
                       margin_top=6, margin_bottom=18)
         for part in (self.heading, self.text, self.again,
                      self.group(self.link, self.first, self.no_password, self.only_2ghz),
-                     self.group(self.microphone, self.lid), self.buttons,
+                     self.group(self.status_line, self.microphone, self.lid), self.buttons,
                      Gtk.Label(label="You can close this window. Everything keeps running until you choose Stop.",
                                wrap=True, justify=Gtk.Justification.CENTER, css_classes=["dim-label", "caption"])):
             box.append(part)
@@ -146,6 +162,10 @@ class Window(Adw.ApplicationWindow):
         """now: from look(), or None while nothing is known"""
         self.now = now
         host = now["host"] if now else None
+        if host == "playing" and now["paused"]:
+            heading = "The game is paused until the 3DS is back"
+        if host in ("off", "waiting") and self.problem:
+            heading, text = "Something went wrong", GLib.markup_escape_text(self.problem)
         self.heading.set_label(heading or {None: "Starting…", "off": "Stopped", "playing": "A game is running"}.get(
             host, "Ready for the 3DS"))
         if text is None and now and host != "off":
@@ -156,11 +176,16 @@ class Window(Adw.ApplicationWindow):
                         "If it is not in the list, choose <b>new</b> and enter it.")
             else:
                 text = "This PC is not connected to a network, so turn on the direct link."
+            if not now["sound"]:
+                text += ("\n\n<b>The sound does not work, and games can freeze without it.</b> Choose Stop, and then "
+                         f"start again. Details are in {RUN}/sound.out")
         self.text.set_markup(text or "")
         self.text.set_visible(bool(text))
+        self.text.set_selectable(host == "off")  # to copy a command from it
         self.again.set_visible(host == "off")
         self.show_tray()
-        for part in (self.link, self.no_password, self.only_2ghz, self.microphone, self.lid, self.buttons):
+        for part in (self.link, self.no_password, self.only_2ghz, self.status_line, self.microphone, self.lid,
+                     self.buttons):
             part.set_sensitive(host not in (None, "off"))
         if not now:
             return
@@ -171,6 +196,7 @@ class Window(Adw.ApplicationWindow):
         self.no_password.set_active(now["no_password"])
         self.only_2ghz.set_active(now["only_2ghz"])
         self.microphone.set_active(now["microphone"])
+        self.status_line.set_active(now["status_line"])
         self.lid.set_active(now["lid"] == "on")
         self.lid.set_visible(now["lid"] != "none")
         self.syncing = False
@@ -283,15 +309,12 @@ class Window(Adw.ApplicationWindow):
     # --- changing it
 
     def start(self):
+        self.problem = None
         self.show_state(None)
 
         def started(problem):
-            if problem:
-                self.show_state({"host": "off", "link": False, "address": None, "microphone": False,
-                                 "only_2ghz": False, "lid": "none", "no_password": False},
-                                "Something went wrong", GLib.markup_escape_text(problem))
-            else:
-                self.refresh()
+            self.problem = problem
+            self.refresh()
 
         self.work(start_host, started)
 
@@ -319,6 +342,9 @@ class Window(Adw.ApplicationWindow):
                      lambda answer: save("anywhere") if answer == "yes" else self.refresh(), careful="yes")
         else:
             save("on" if on else "off")
+
+    def change_status_line(self, on):
+        self.work(lambda: script("cemu3ds.sh", "status-line", "on" if on else "off"), lambda _: self.refresh())
 
     def change_lid(self, on):
         def change():

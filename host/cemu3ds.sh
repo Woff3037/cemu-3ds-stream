@@ -4,6 +4,7 @@
 #        cemu3ds.sh stop | status          status says "off", "waiting" or "playing"
 #        cemu3ds.sh microphone [on | off | anywhere]     Counts at once. "on" is only over the hotspot.
 #            With "anywhere", others in the network could listen, so it is back to "on" at the next start.
+#        cemu3ds.sh status-line [on | off]     Battery, heat, link and time below the GamePad picture
 set -euo pipefail
 
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
@@ -41,13 +42,30 @@ if [[ ${1:-} == microphone ]]; then
   esac
   exit
 fi
+if [[ ${1:-} == status-line ]]; then
+  case ${2:-} in
+    "") cat "$state/status-line" 2>/dev/null || echo off ;;
+    on|off) mkdir -p "$state"; echo "$2" > "$state/status-line.new"; mv "$state/status-line.new" "$state/status-line" ;;
+    *) echo "Usage: cemu3ds.sh status-line [on | off]" >&2; exit 1 ;;
+  esac
+  exit
+fi
 sunshine=1
 [[ ${1:-} == --no-sunshine ]] && { sunshine=0; shift; }
 game=${1:-}
 [[ -z $game || -f $game ]] || { echo "No such game: $game" >&2; exit 1; }
 
 if [[ ${CEMU3DS_INNER:-} != 1 ]]; then
+  needs=(labwc:labwc wlr-randr:wlr-randr flatpak:flatpak pactl:pulseaudio-utils pipewire:pipewire
+         pipewire-pulse:pipewire-pulseaudio wireplumber:wireplumber ss:iproute fuser:psmisc)
+  (( ! sunshine )) || needs+=(sunshine:Sunshine curl:curl)
+  "$here/needs.sh" "${needs[@]}" >&2 || exit 1
+  if ! flatpak info --user info.cemu.Cemu > /dev/null 2>&1; then
+    echo "Missing on this PC: Cemu" >&2
+    echo "Install it with: flatpak install --user flathub info.cemu.Cemu" >&2; exit 1
+  fi
   mkdir -p "$state" "$run/labwc"; chmod 700 "$state"
+  [[ ! -e $state/fan-curves ]] || "$here/heat_guard.py" restore || true   # it was stopped the hard way
   exec 9>"$run/lock"; flock -n 9 || { echo "cemu3ds is already running" >&2; exit 1; }
   if (( sunshine )) && ss -lntH 'sport = :47989' | grep -q .; then
     echo "Port 47989 is in use: another Sunshine is running. Stop it first." >&2; exit 1
@@ -100,6 +118,8 @@ fi
 "$here/touch_bridge.py" "$WAYLAND_DISPLAY" > "$run/touch.out" 2>&1 &
 helpers+=($!)
 port=$(sed -n 's/^port *= *//p' "$state/sunshine.conf" 2>/dev/null) || true
+"$here/pc_status.py" "$WAYLAND_DISPLAY" > "$run/status.out" 2>&1 &
+helpers+=($!)
 "$here/mic_bridge.py" $(( ${port:-47989} + 13 )) "$mic" > "$run/mic.out" 2>&1 &
 helpers+=($!)
 cemu_conf=$HOME/.var/app/info.cemu.Cemu/config/Cemu
@@ -124,8 +144,9 @@ close_game() {
   running || return 0
   local p all; all=$(family "$game_pid")
   for p in $all; do
-    if [[ $(cat "/proc/$p/comm" 2>/dev/null) == cemu ]]; then kill "$p" || true; fi
+    if [[ $(cat "/proc/$p/comm" 2>/dev/null) == cemu ]]; then kill "$p" || true; kill -CONT "$p" || true; fi
   done
+  rm -f "$run/paused"
   for _ in {1..50}; do running || break; sleep 0.1; done
   if running; then kill -9 $all "$game_pid" 2>/dev/null || true; fi
   wait "$game_pid" 2>/dev/null || true
@@ -141,13 +162,47 @@ start_game() {                # $1 = file to start, or nothing for Cemu's own wi
   current=$1
 }
 
-rm -f "$run/control"; mkfifo "$run/control"
+# The game only runs while a 3DS shows it. It stays in memory and goes on where it was.
+signal_game() {               # $1 = STOP or CONT
+  local p
+  for p in $(family "$game_pid"); do
+    if [[ $(cat "/proc/$p/comm" 2>/dev/null) == cemu ]]; then kill "-$1" "$p" || true; fi
+  done
+}
+pause_game() { if running && [[ ! -e $run/paused ]]; then signal_game STOP; touch "$run/paused"; fi; }
+continue_game() { if [[ -e $run/paused ]]; then rm -f "$run/paused"; signal_game CONT; fi; }
+
+# Says "streaming" or "alone" when that changes. A lost 3DS counts for ten more seconds.
+watch_stream() {
+  local line streams=0
+  tail --pid=$$ -s 0.2 -n +1 -F "$state/sunshine.log" 2>/dev/null | while read -r line; do
+    case $line in
+      *"Sunshine version:"*) streams=0 ;;   # it has restarted
+      *"CLIENT CONNECTED"*) streams=$(( streams + 1 )) ;;
+      *"CLIENT DISCONNECTED"*|*": Ping Timeout"*) (( streams == 0 )) || streams=$(( streams - 1 )) ;;
+      *) continue ;;
+    esac
+    if (( streams )); then echo streaming; else echo alone; fi > "$run/control"
+  done
+}
+
+rm -f "$run/control" "$run/paused"; mkfifo "$run/control"
 exec 8<>"$run/control"
 trap 'close_game; kill "${helpers[@]}" 2>/dev/null || true' EXIT
+if (( sunshine )); then watch_stream & helpers+=($!); fi
 trap 'exit 0' TERM INT
 [[ -z $game ]] || start_game "$game"
+streaming=$(( ! sunshine )) connect_until=0
 while kill -0 "$LABWC_PID" 2>/dev/null; do
+  if (( ! streaming && SECONDS >= connect_until )); then pause_game; fi
   read -r -t 1 wanted <&8 || continue
+  case $wanted in
+    close) close_game; continue ;;
+    streaming) streaming=1 connect_until=0; continue_game; continue ;;
+    alone) streaming=0; continue ;;
+  esac
+  connect_until=$(( SECONDS + 30 ))   # the 3DS chose a game, and connects next
+  continue_game
   if running && [[ $wanted == "$current" ]]; then continue; fi
   close_game
   start_game "$wanted"

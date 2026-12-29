@@ -20,6 +20,7 @@
 #include "config.hpp"
 #include "audio/audio.h"
 #include "system/pair_record.hpp"
+#include "system/stream_profile.hpp"
 #include "util.h"
 
 #include <cstring>
@@ -39,12 +40,9 @@
 static struct option long_options[] = {
     {"width", required_argument, NULL, 'c'},
     {"height", required_argument, NULL, 'd'},
-    {"bitrate", required_argument, NULL, 'g'},
-    {"packetsize", required_argument, NULL, 'h'},
     {"app", required_argument, NULL, 'i'},
     {"sops", required_argument, NULL, 'l'},
     {"localaudio", required_argument, NULL, 'n'},
-    {"fps", required_argument, NULL, 'v'},
     {"quitappafter", required_argument, NULL, '1'},
     {"viewonly", required_argument, NULL, '2'},
     {"port", required_argument, NULL, '6'},
@@ -76,12 +74,6 @@ void parse_argument(int c, char *value, PCONFIGURATION config) {
     case 'j':
         config->microphone = ((value != NULL) && (strcmp(value, "true") == 0));
         break;
-    case 'g':
-        config->stream.bitrate = atoi(value);
-        break;
-    case 'h':
-        config->stream.packetSize = atoi(value);
-        break;
     case 'i':
         config->app = value;
         break;
@@ -90,9 +82,6 @@ void parse_argument(int c, char *value, PCONFIGURATION config) {
         break;
     case 'n':
         config->localaudio = ((value != NULL) && (strcmp(value, "true") == 0));
-        break;
-    case 'v':
-        config->stream.fps = atoi(value);
         break;
     case '1':
         config->quitappafter =
@@ -168,9 +157,6 @@ void config_save(char *filename, PCONFIGURATION config) {
 
     write_config_int(fd, "width", config->stream.width);
     write_config_int(fd, "height", config->stream.height);
-    write_config_int(fd, "fps", config->stream.fps);
-    write_config_int(fd, "bitrate", config->stream.bitrate);
-    write_config_int(fd, "packetsize", config->stream.packetSize);
     write_config_bool(fd, "sops", config->sops);
     write_config_bool(fd, "localaudio", config->localaudio);
     write_config_bool(fd, "quitappafter", config->quitappafter);
@@ -194,8 +180,8 @@ void config_save(char *filename, PCONFIGURATION config) {
 void config_parse(int argc, char *argv[], PCONFIGURATION config) {
     LiInitializeStreamConfiguration(&config->stream);
 
-    config->stream.bitrate = -1;
-    config->stream.packetSize = 1392;
+    config->stream.bitrate = stream_profile::NORMAL.bitrate;
+    config->stream.packetSize = stream_profile::NORMAL.packet_size;
     config->stream.streamingRemotely = STREAM_CFG_AUTO;
     config->stream.audioConfiguration = AUDIO_CONFIGURATION_STEREO;
     config->stream.supportedVideoFormats = SCM_H264;
@@ -217,7 +203,7 @@ void config_parse(int argc, char *argv[], PCONFIGURATION config) {
 
     config->stream.width = 800;
     config->stream.height = 480;
-    config->stream.fps = 60;
+    config->stream.fps = stream_profile::NORMAL.fps;
     config->stream.encryptionFlags = ENCFLG_NONE;
     config->video_decoder = VIDEO_DECODER_TYPE::HARDWARE_VIDEO_DECODER;
     config->motion_controls = true;
@@ -228,30 +214,4 @@ void config_parse(int argc, char *argv[], PCONFIGURATION config) {
     config->use_triggers_for_mouse = false;
 
     config_file_parse(config);
-
-    if (config->stream.bitrate == -1) {
-        // This table prefers 16:10 resolutions because they are
-        // only slightly more pixels than the 16:9 equivalents, so
-        // we don't want to bump those 16:10 resolutions up to the
-        // next 16:9 slot.
-
-        if (config->stream.width * config->stream.height <= 640 * 360) {
-            config->stream.bitrate = (int)(1000 * (config->stream.fps / 30.0));
-        } else if (config->stream.width * config->stream.height <= 854 * 480) {
-            config->stream.bitrate = (int)(1500 * (config->stream.fps / 30.0));
-        } else if (config->stream.width * config->stream.height <= 1366 * 768) {
-            // This covers 1280x720 and 1280x800 too
-            config->stream.bitrate = (int)(5000 * (config->stream.fps / 30.0));
-        } else if (config->stream.width * config->stream.height <=
-                   1920 * 1200) {
-            config->stream.bitrate = (int)(10000 * (config->stream.fps / 30.0));
-        } else if (config->stream.width * config->stream.height <=
-                   2560 * 1600) {
-            config->stream.bitrate = (int)(20000 * (config->stream.fps / 30.0));
-        } else /* if (config->stream.width * config->stream.height <= 3840 *
-                  2160) */
-        {
-            config->stream.bitrate = (int)(40000 * (config->stream.fps / 30.0));
-        }
-    }
 }
