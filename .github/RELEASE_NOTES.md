@@ -2,20 +2,16 @@ The app plays Wii U games from a Linux PC on a New 3DS, with the TV picture on t
 
 ## New in this version
 
-- **Close the 3DS to take a break:** it goes to sleep, and the PC pauses the game. Open it again, and the app connects by itself and goes on where you were, which can take a few seconds.
-- **The PC also pauses the game** while you look at the list of games or when the connection is lost. That saves power.
-- **The PC waits an hour for a closed 3DS** before it goes to sleep. Before, it was only 15 minutes.
-- **A status line on the 3DS,** below the GamePad picture, shows the PC's battery, its hottest part, the quality of the direct link and the time. Switch it on in the PC's window.
-- **Warnings when the PC's battery runs low.** At 5%, the PC goes to sleep and keeps the open game in memory.
-- **Playing with the laptop's lid closed** is safer: the 3DS shows a warning when the PC gets hot, and a PC that gets too hot goes to sleep. With `asusctl`, it also tries out whether the fans help, and rests them if they don't. It can't measure the battery or the case, so don't leave it in a bag unattended.
-- **Playing away from home through an Android phone** now uses a smaller stream by itself. This needs the new `phone/relay.py`, which also finds the hotspot on Android 11 and newer. [How to set it up](https://github.com/Woff3037/cemu-3ds-stream#other-ways-to-connect)
-- **`fps`, `bitrate` and `packetsize` are remembered separately for each address.** They start with the normal values once, so change them again if you had your own.
-- **The PC says which programs are missing** and how to install them, instead of starting without sound. Games could freeze that way.
-- **Close the game from the 3DS:** a new entry below the list of games closes it on the PC, which saves power.
-- **Close the app** from its main menu.
-- **Closing the app right after a game** could hang. Now HOME waits a few seconds until the video chip is done.
+- **PC STATUS:** a new page in the menu that HOME opens during a game. It shows the PC's battery, temperatures, fans, the direct link and the open game.
+- **Buttons for the PC on that page:** switch the status line, save power, let the PC wait three hours instead of one for a closed 3DS, or send it to sleep. Only a paired 3DS can use them.
+- **Long breaks:** after the first hour, the PC sleeps and wakes up every five minutes to look for the 3DS. That goes on for eight hours, but not below 20% battery. The app waits long enough for that when you open the 3DS again. Over the direct link, switch on **Do not ask for the password** in the window on the PC, or the hotspot can't come back after sleeping.
+- **Several PCs in the same room:** each newly set up PC gives its hotspot its own name, like Cemu3DS-7K2P, and the app knows all of them. A PC that is set up already keeps its name and password. The hotspot also looks for a quiet channel.
+- **Wi-Fi mode:** a list in the window on the PC, which replaces **Keep this PC on 2.4 GHz**. It says what the PC's own Wi-Fi does while the direct link is on: **2.4 + 5 GHz** (nothing changes), **2.4 GHz**, or **Off**, where the Wi-Fi card only serves the 3DS and the PC has no internet over Wi-Fi.
+- **Fixed:** the app could crash with "An exception occurred" when you connected again after the Wi-Fi was gone during a game.
+- **Fixed:** the app could get stuck at "Connecting to" after the PC's hotspot had started again, for example after the PC slept. It now notices that the PC does not answer, and joins again.
+- **Fixed:** the direct link often did not start while the PC was on 5 GHz Wi-Fi ("The Wi-Fi card refused the access point").
 
-**Update the PC's part, too:** run `git pull` in its folder. Most of this needs both.
+**Update the PC's part, too:** run `git pull` in its folder. All of this needs both. If the direct link works without your password, it asks for it once more after the update.
 
 ## Install
 

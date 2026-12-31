@@ -20,6 +20,7 @@
 #include "audio/audio.h"
 #include "audio/microphone.hpp"
 #include "system/open_game.hpp"
+#include "system/pc_status.hpp"
 #include "config.hpp"
 #include "input/n3ds_input.hpp"
 #include "system/dispatcher.hpp"
@@ -40,12 +41,15 @@
 
 #include <algorithm>
 #include <arpa/inet.h>
+#include <errno.h>
 #include <exception>
+#include <fcntl.h>
 #include <fstream>
 #include <malloc.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <openssl/rand.h>
+#include <poll.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -439,11 +443,55 @@ static void init_3ds() {
 }
 
 // Joins the PC's hotspot. Explains what to do if that is not possible.
+// Whether the PC is there at all. A program that refuses is good enough.
+static bool pc_answers(const char *address, int port, u64 limit_ms) {
+    int sock = socket(AF_INET, SOCK_STREAM, 0);
+    if (sock < 0) {
+        return false;
+    }
+    sockaddr_in pc = {};
+    pc.sin_family = AF_INET;
+    pc.sin_port = htons(port);
+    pc.sin_addr.s_addr = inet_addr(address);
+    fcntl(sock, F_SETFL, fcntl(sock, F_GETFL, 0) | O_NONBLOCK);
+
+    bool there = connect(sock, reinterpret_cast<sockaddr *>(&pc),
+                         sizeof(pc)) == 0;
+    if (!there && errno == ECONNREFUSED) {
+        there = true;
+    } else if (!there && errno == EINPROGRESS) {
+        u64 end = osGetTime() + limit_ms;
+        pollfd look = {};
+        look.fd = sock;
+        look.events = POLLOUT;
+        // With a timeout, poll() would not return early on the 3DS
+        while (poll(&look, 1, 0) == 0 && osGetTime() < end) {
+            svcSleepThread(20 * 1000 * 1000);
+        }
+        int error = 0;
+        socklen_t size = sizeof(error);
+        there = look.revents != 0 &&
+                getsockopt(sock, SOL_SOCKET, SO_ERROR, &error, &size) == 0 &&
+                (error == 0 || error == ECONNREFUSED);
+    }
+    close(sock);
+    return there;
+}
+
 static bool open_direct_link() {
     // Sockets do not survive a change of network
     socExit();
     auto result = wifi_link::join();
     Result status = socInit(SOC_buffer, SOC_BUFFERSIZE);
+    if (R_SUCCEEDED(status) && result == wifi_link::Result::CONNECTED &&
+        !pc_answers(wifi_link::PC_ADDRESS, 47989, 5000)) {
+        // The 3DS does not notice when the PC's hotspot was restarted
+        printf("The PC does not answer. Joining again...\n");
+        socExit();
+        wifi_link::leave();
+        result = wifi_link::join();
+        status = socInit(SOC_buffer, SOC_BUFFERSIZE);
+    }
     if (R_FAILED(status)) {
         printf("socInit: %08lX\n", status);
         return false;
@@ -451,7 +499,7 @@ static bool open_direct_link() {
 
     switch (result) {
     case wifi_link::Result::CONNECTED:
-        printf("Connected to %s\n", wifi_link::NETWORK);
+        printf("Connected to %s\n", wifi_link::current().c_str());
         return true;
     case wifi_link::Result::NOT_SAVED:
         printf("\nThis 3DS does not know the PC's hotspot yet.\n"
@@ -461,12 +509,12 @@ static bool open_direct_link() {
                "2. On the 3DS, open System Settings,\n"
                "   Internet Settings, Connection Settings,\n"
                "   and add a new connection.\n"
-               "3. Pick %s and enter the password that\n"
-               "   the PC shows.\n",
+               "3. Pick the %s name and enter the\n"
+               "   password that the PC shows.\n",
                wifi_link::NETWORK);
         return false;
     case wifi_link::Result::NOT_FOUND:
-        printf("\nCould not connect to %s.\n"
+        printf("\nCould not connect to the %s hotspot.\n"
                "Is direct link on in Cemu 3DS Stream on the PC?\n"
                "If it is, compare the password in this 3DS's\n"
                "Internet Settings with the one on the PC.\n",
@@ -619,11 +667,13 @@ static inline void stream_loop(PCONFIGURATION config,
     size_t stack_size = 0x20000;
     s32 priority = 0x30;
     svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
+    Thread workers[2] = {};
     if (!config->viewonly) {
-        threadCreate(input_loop, input_handler.get(), stack_size, priority, -1,
-                     true);
+        workers[0] = threadCreate(input_loop, input_handler.get(), stack_size,
+                                  priority, -1, false);
     }
-    threadCreate(dispatch_loop, nullptr, stack_size, priority, -1, true);
+    workers[1] = threadCreate(dispatch_loop, nullptr, stack_size, priority, -1,
+                              false);
 
     // Run the main connection loop
     lid::Watch watch;
@@ -642,6 +692,39 @@ static inline void stream_loop(PCONFIGURATION config,
             }
         }
     }
+
+    // They use things that go away after this. aptMainLoop can end the loop
+    // above as well, so tell them.
+    if (!connection_listener->is_connection_closed()) {
+        connection_listener->connection_terminated(0);
+    }
+    constexpr u64 WAIT_NS = 3ULL * 1000 * 1000 * 1000;
+    for (Thread worker : workers) {
+        if (worker == nullptr) {
+            continue;
+        }
+        // A timeout is a positive code, so compare with 0 exactly
+        if (threadJoin(worker, WAIT_NS) == 0) {
+            threadFree(worker);
+        } else {
+            threadDetach(worker);
+        }
+    }
+}
+
+static int init_server(CONFIGURATION *config, SERVER_DATA *server);
+
+// Asks the PC again after a failure, in case it was restarted or the Wi-Fi was
+// gone while the list of games was open
+static bool find_server_again(PSERVER_DATA server, PCONFIGURATION config,
+                              int appId) {
+    printf("No answer (%s)\nTrying once more...\n", gs_error ? gs_error : "");
+    if (gs_refresh(server) != GS_OK &&
+        (init_server(config, server) != 0 || !server->paired)) {
+        return false;
+    }
+    // The PC would continue another game, whatever we ask for
+    return server->currentGame == 0 || server->currentGame == appId;
 }
 
 static void stream(PSERVER_DATA server, PCONFIGURATION config, int appId,
@@ -649,6 +732,10 @@ static void stream(PSERVER_DATA server, PCONFIGURATION config, int appId,
     int gamepad_mask = 1;
     int ret = gs_start_app(server, &config->stream, appId, config->sops,
                            config->localaudio, gamepad_mask);
+    if (ret == GS_FAILED && find_server_again(server, config, appId)) {
+        ret = gs_start_app(server, &config->stream, appId, config->sops,
+                           config->localaudio, gamepad_mask);
+    }
     if (ret < 0) {
         if (ret == GS_NOT_SUPPORTED_4K)
             printf("Server doesn't support 4K\n");
@@ -664,6 +751,9 @@ static void stream(PSERVER_DATA server, PCONFIGURATION config, int appId,
                 config->stream.width, config->stream.height);
         else if (ret == GS_ERROR)
             printf("Gamestream error: %s\n", gs_error);
+        else if (ret == GS_FAILED)
+            printf("The PC did not start the game: %s\n",
+                   gs_error ? gs_error : "no reason given");
         else
             printf("Errorcode starting app: %d\n", ret);
         wait_for_button();
@@ -705,6 +795,8 @@ static void stream(PSERVER_DATA server, PCONFIGURATION config, int appId,
 
     if (status != 0) {
         n3ds_connection_callbacks.connectionTerminated(status);
+        // Or the next stream would find it closed, and end at once
+        N3dsConnectionListener::destroy_instance();
         printf("Connection failed with error: %d\n", status);
         wait_for_button();
         return;
@@ -715,7 +807,9 @@ static void stream(PSERVER_DATA server, PCONFIGURATION config, int appId,
     microphone::start(config->address, config->port,
                       microphone::starts_on(config->microphone, direct),
                       direct);
+    pc_status::start(config->address, config->port);
     stream_loop(config, connection_listener, input_handler);
+    pc_status::stop();
     microphone::stop();
     if (direct) {
         config->microphone = microphone::is_on();
@@ -823,9 +917,23 @@ static bool sleep_and_reconnect(CONFIGURATION *config, SERVER_DATA *server) {
     // The Wi-Fi was off, and needs a moment. Sockets do not survive that.
     bool ready = false;
     http_set_timeout_s(8);
-    for (int i = 0; i < 4 && !ready && !aptShouldClose(); i++) {
+    u64 give_up = osGetTime() + wifi_link::PATIENT_SECONDS * 1000;
+    for (int i = 0; osGetTime() < give_up && !aptShouldClose(); i++) {
+        hidScanInput();
+        if (i > 1 && (hidKeysHeld() & KEY_B)) {
+            break;
+        }
+        if (i > 2) {
+            consoleClear();
+            printf("The PC does not answer yet.\n"
+                   "After a long break it sleeps, and wakes up\n"
+                   "every five minutes to look for this 3DS.\n"
+                   "So wait a moment, or wake it up.\n"
+                   "(Hold B to cancel)\n\n");
+            svcSleepThread(1000LL * 1000 * 1000);
+        }
         socExit();
-        if (i > 0) {
+        if (i > 0 && i < 4) {
             wifi_link::leave();
         }
         auto result = network.empty() ? wifi_link::Result::CONNECTED
@@ -834,7 +942,10 @@ static bool sleep_and_reconnect(CONFIGURATION *config, SERVER_DATA *server) {
             result != wifi_link::Result::CONNECTED) {
             break;
         }
-        ready = init_server(config, server) == 0 && server->paired;
+        if (init_server(config, server) == 0) {
+            ready = server->paired;
+            break;
+        }
     }
     http_set_timeout_s(60);
     return ready;
@@ -865,6 +976,14 @@ static void action_stream(CONFIGURATION *config, SERVER_DATA *server) {
                 same_game = appId;
             }
             continue;
+        }
+        if (pc_status::pc_falls_asleep()) {
+            start_video_chip_shutdown();
+            printf("The PC goes to sleep.\n"
+                   "The game stays open there. Wake the PC up,\n"
+                   "and choose the game again to go on.\n");
+            wait_for_button();
+            return;
         }
         bool ready = gs_refresh(server) == GS_OK ||
                      (init_server(config, server) == 0 && server->paired);

@@ -22,7 +22,7 @@ The microphone was only tried over the direct link.
 | Graphics, AMD | Radeon 890M | Works |
 | Graphics, NVIDIA | GeForce RTX 5070 Laptop, driver 620.85 | Works in a short test on the PC: the start of a game arrived at a steady 60 frames per second. Not tried on a 3DS yet |
 | Graphics, both at once | The game on the NVIDIA card, the video on the AMD one | Works in a short test on the PC, only with the test picture |
-| Wi-Fi for the direct link | Qualcomm FastConnect 7800 (WCN785x, driver `ath12k`) | Works. The hotspot went silent once, while the PC itself used 5 GHz Wi-Fi. [What to do then](README.md#if-something-goes-wrong) |
+| Wi-Fi for the direct link | Qualcomm FastConnect 7800 (WCN785x, driver `ath12k`) | Works. The hotspot went silent once, while the PC itself used 5 GHz Wi-Fi. It is gone after the PC sleeps, and comes back within about 8 seconds if the direct link does not ask for a password. The first connection after that can be dead, so the app joins again. [What to do then](README.md#if-something-goes-wrong) |
 | System | Fedora 45 Workstation, GNOME 51, Linux 7.4 | Works |
 | Programs | Cemu 2.6 (Flatpak), Sunshine 2026.914, labwc 0.20 | Works |
 

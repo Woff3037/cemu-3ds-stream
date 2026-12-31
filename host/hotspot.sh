@@ -1,7 +1,7 @@
 #!/bin/bash
 # Opens a Wi-Fi hotspot for the 3DS, while this PC stays on its own Wi-Fi.
 # Usage: hotspot.sh start [FILE] | stop | status
-#        hotspot.sh 2.4ghz on | off
+#        hotspot.sh own-wifi both | 2.4ghz | off
 #        hotspot.sh no-password on | off
 #
 # With a FILE, the hotspot goes off by itself once no program holds a lock on it.
@@ -12,10 +12,11 @@
 # admins can change it, and allows you to run that copy without a password. So all
 # your programs can switch the hotspot from then on, but do nothing else as admin.
 #
-# The hotspot is always on 2.4 GHz, as the 3DS has nothing else. The PC's own Wi-Fi stays
-# on 5 GHz if it is there. "2.4ghz on" moves it to 2.4 GHz too, from the next start on and
-# only while the hotspot runs. Then the card needs only one channel, which should be
-# steadier, but the PC's internet is slower. Only use it if the 3DS loses the connection.
+# The hotspot is always on 2.4 GHz, as the 3DS has nothing else. "own-wifi" chooses what the
+# PC's own Wi-Fi does while the hotspot runs, from the next start on. With "both", it stays
+# where it is, also on 5 GHz. With "2.4ghz", it moves to 2.4 GHz, so that the card needs only
+# one channel, but the internet is slower. With "off", the card only serves the 3DS, and
+# neither the PC nor the 3DS has internet over Wi-Fi.
 #
 # NetworkManager cannot do this: it first puts every Wi-Fi interface in client
 # mode, and most cards allow only one client. So this script runs the access
@@ -23,10 +24,11 @@
 set -euo pipefail
 self=$(readlink -f "$0")
 ap=cemu3ds0
-# The app has these two built in (src/system/wifi_link.hpp).
+# The app has these two built in (src/system/wifi_link.hpp). Each PC adds "-" and four
+# characters to the name, so that two of them can be in the same room.
 ssid=Cemu3DS
 address=10.42.73.1
-ports=(47984/tcp 47989/tcp 48010/tcp 47998-48000/udp 48002/udp)
+ports=(47984/tcp 47989/tcp 48010/tcp 47998-48000/udp 48002-48003/udp)
 run=/run/cemu3ds
 nm_conf=/run/NetworkManager/conf.d/cemu3ds.conf
 # For "no-password on"
@@ -36,11 +38,35 @@ rule=/etc/polkit-1/rules.d/49-cemu-3ds-stream.rules
 die() { echo "$*" >&2; exit 1; }
 channel_of() { iw dev "$1" info 2>/dev/null | awk '$1=="channel" {print $2}'; }
 
-# The 3DS only knows 2.4 GHz. Sharing the PC's own channel is fastest; if that
-# is a 5 GHz one, use channel 1 (the card then switches between the two).
-pick_channel() {
+# Reads what "iw scan" says, and prints which of the channels 1, 6 and 11 has the least
+# around it. $1 = a name to leave out
+quietest() {
+  awk -v own="$1" '
+    function add(  c, d) {
+      if (freq >= 2412 && freq <= 2472 && name != own && signal > -95)
+        for (c = 1; c <= 11; c += 5) { d = (freq - 2407) / 5 - c; if (d > -5 && d < 5) sum[c] += signal + 95 }
+      freq = 0; signal = -95; name = ""
+    }
+    /^BSS / { add() }
+    $1 == "freq:" { freq = $2 + 0 }
+    $1 == "signal:" { signal = $2 + 0 }
+    $1 == "SSID:" { name = $2 }
+    END { add(); best = 1; for (c = 6; c <= 11; c += 5) if (sum[c] < sum[best]) best = c; print best }'
+}
+
+# The 3DS only knows 2.4 GHz. Sharing the PC's own channel is fastest. If that is a 5 GHz
+# one, the card switches between the two, so take the one with the least traffic.
+pick_channel() {              # $1 = the PC's Wi-Fi interface, $2 = the hotspot's name
   local ch; ch=$(channel_of "$1")
-  if [[ $ch =~ ^[0-9]+$ ]] && (( ch <= 11 )); then echo "$ch"; else echo 1; fi
+  if [[ $ch =~ ^[0-9]+$ ]] && (( ch <= 11 )); then echo "$ch"; return; fi
+  for _ in 1 2 3; do          # somebody else may be scanning
+    # "passive" listens for longer, and hears weak ones better. That took 8 seconds once.
+    timeout 12 iw dev "$1" scan freq 2412 2437 2462 passive >/dev/null 2>&1 && break
+    # Without "abort", the card goes on, and would start the hotspot in the middle of it
+    (( $? != 124 )) || { iw dev "$1" scan abort >/dev/null 2>&1 || true; sleep 1; break; }
+    sleep 1
+  done
+  { iw dev "$1" scan dump 2>/dev/null || true; } | quietest "$2"
 }
 
 # --- run as root ---------------------------------------------------------
@@ -88,24 +114,45 @@ follow() {                    # $1 = the file to watch
   root_down
 }
 
-# Moves the PC to the 2.4 GHz side of its own Wi-Fi. A restart of the PC undoes this, too.
-to_2ghz() {                   # $1 = the PC's Wi-Fi interface
-  local id old
-  id=$(nmcli -g GENERAL.CON-UUID device show "$1") && [[ -n $id ]] || return 0
-  old=$(nmcli -g 802-11-wireless.band connection show "$id")
-  [[ $old != bg ]] || return 0
-  echo "$1 $id $old" > "$run/band"
+# What the PC's own Wi-Fi has to do meanwhile. $run/own remembers how it was: the mode, the
+# interface, its connection ("-" for none) and that one's band. A restart of the PC undoes it, too.
+change_own() {                # $1 = "both", "2.4ghz" or "off", $2 = the PC's Wi-Fi interface
+  local id old=
+  [[ $1 != both ]] || return 0
+  if [[ ! -e $run/own ]]; then
+    id=$(nmcli -g GENERAL.CON-UUID device show "$2") || return 0
+    [[ -z $id ]] || old=$(nmcli -g 802-11-wireless.band connection show "$id")
+    [[ $1 == off || -n $id && $old != bg ]] || return 0
+    echo "$1 $2 ${id:--} $old" > "$run/own"
+  elif [[ $1 == 2.4ghz ]]; then return; fi
+  if [[ $1 == off ]]; then
+    # Only disconnected, NetworkManager would go on looking for networks, which disturbs the stream
+    nmcli device set "$2" managed no && ip link set "$2" up || die "The PC's own Wi-Fi did not go off."
+    for _ in {1..30}; do [[ -n $(channel_of "$2") ]] || return 0; sleep 0.1; done
+    iw dev "$2" disconnect 2>/dev/null || true
+    return
+  fi
   if nmcli connection modify --temporary "$id" 802-11-wireless.band bg &&
-     nmcli -w 20 connection up "$id" ifname "$1" >/dev/null 2>&1 &&
-     [[ $(channel_of "$1") =~ ^([1-9]|1[01])$ ]]; then return; fi
-  from_2ghz
+     nmcli -w 20 connection up "$id" ifname "$2" >/dev/null 2>&1 &&
+     [[ $(channel_of "$2") =~ ^([1-9]|1[01])$ ]]; then return; fi
+  restore_own
   echo "The PC's own Wi-Fi has no 2.4 GHz that fits, so the PC stays on 5 GHz." >&2
 }
 
-from_2ghz() {
-  local wifi id old now
-  read -r wifi id old 2>/dev/null < "$run/band" || return 0
-  rm -f "$run/band"
+restore_own() {
+  local mode wifi id old now
+  read -r mode wifi id old 2>/dev/null < "$run/own" || return 0
+  rm -f "$run/own"
+  if [[ $mode == off ]]; then
+    nmcli device set "$wifi" managed yes || return 0
+    [[ $id != - ]] || return 0
+    for _ in {1..20}; do      # it is not ready at once, and may also connect by itself
+      now=$(nmcli -g GENERAL.CON-UUID device show "$wifi") || return 0
+      if [[ -n $now ]] || nmcli -w 20 connection up "$id" ifname "$wifi" >/dev/null 2>&1; then return 0; fi
+      sleep 0.5
+    done
+    return 0
+  fi
   nmcli connection modify --temporary "$id" 802-11-wireless.band "$old" || return 0
   now=$(nmcli -g GENERAL.CON-UUID device show "$wifi") || return 0
   # Leave it alone if it is on another network by now
@@ -129,24 +176,27 @@ root_down() {
     done
   fi
   if [[ -e $nm_conf ]]; then rm -f "$nm_conf"; nmcli general reload conf || true; fi
-  from_2ghz
+  restore_own
   rm -f "$run"/{ap.conf,ap.log,ap.pid,dnsmasq.pid,follow.pid,leases,forwarding}
   [[ ! -d $run ]] || rmdir "$run"
 }
 
-root_up() {                   # $1 = the PC's Wi-Fi interface, $2 = "any" or "2.4ghz", $3 = file to follow
-  local wifi=${1:-} lock=${3:-} channel psk= mac band=
+root_up() {                   # $1 = the PC's Wi-Fi interface, $2 = as "own-wifi", $3 = name, $4 = file to follow
+  local wifi=${1:-} name=${3:-} lock=${4:-} channel before= psk= mac own=
   read -r -t 5 -n 100 psk || true   # from the standard input, so that others cannot see it
-  [[ $psk =~ ^[a-z0-9]{12}$ && ${2:-} =~ ^(any|2\.4ghz)$ && $wifi =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ &&
+  [[ $psk =~ ^[a-z0-9]{12}$ && ${2:-} =~ ^(both|2\.4ghz|off)$ && $name =~ ^$ssid(-[A-Z0-9]{4})?$ && $wifi =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ &&
      -e /sys/class/net/$wifi/phy80211 ]] || die "Wrong arguments."
   # Do not move the PC back and forth when the hotspot only restarts
-  if [[ $2 == 2.4ghz && -e $run/band ]]; then band=$(< "$run/band"); rm -f "$run/band"; fi
+  if [[ $(cat "$run/own" 2>/dev/null) == "$2 $wifi "* ]]; then own=$(< "$run/own"); rm -f "$run/own"; fi
+  # After the PC slept, the hotspot is gone, and there is no time to look for a channel
+  [[ -n $(channel_of "$ap") ]] || before=$(sed -n 's/^  frequency=//p' "$run/ap.conf" 2>/dev/null) || true
   root_down
   trap 'code=$?; (( code == 0 )) || root_down; exit $code' EXIT
   mkdir -m 755 "$run"
-  [[ -z $band ]] || echo "$band" > "$run/band"
-  [[ $2 != 2.4ghz ]] || to_2ghz "$wifi"
-  channel=$(pick_channel "$wifi")
+  [[ -z $own ]] || echo "$own" > "$run/own"
+  change_own "$2" "$wifi"
+  if [[ -n $before && -z $(channel_of "$wifi") ]]; then channel=$(( (before - 2407) / 5 ))
+  else channel=$(pick_channel "$wifi" "$name"); fi
 
   mkdir -p "${nm_conf%/*}"
   printf '[device-cemu3ds]\nmatch-device=interface-name:%s\nmanaged=0\n' "$ap" > "$nm_conf"
@@ -157,9 +207,12 @@ root_up() {                   # $1 = the PC's Wi-Fi interface, $2 = "any" or "2.
   mac=$(printf '%02x%s' $(( 0x${mac%%:*} ^ 2 )) ":${mac#*:}")
   iw dev "$wifi" interface add "$ap" type __ap addr "$mac"
 
+  # ap_scan=2 starts it at once. Otherwise it scans first, and that takes long while the PC
+  # is on 5 GHz or looks for its own Wi-Fi.
   ( umask 077; cat > "$run/ap.conf" <<EOF
+ap_scan=2
 network={
-  ssid="$ssid"
+  ssid="$name"
   mode=2
   frequency=$(( 2407 + 5 * channel ))
   key_mgmt=WPA-PSK
@@ -170,9 +223,12 @@ network={
 }
 EOF
   )
-  wpa_supplicant -B -D nl80211 -i "$ap" -c "$run/ap.conf" -P "$run/ap.pid" -f "$run/ap.log" >/dev/null ||
-    { tail -n 5 "$run/ap.log" >&2; die "The access point did not start."; }
-  for _ in {1..100}; do [[ -n $(channel_of "$ap") ]] && break; sleep 0.1; done
+  for _ in {1..6}; do         # the card may be busy
+    wpa_supplicant -B -D nl80211 -i "$ap" -c "$run/ap.conf" -P "$run/ap.pid" -f "$run/ap.log" >/dev/null ||
+      { tail -n 5 "$run/ap.log" >&2; die "The access point did not start."; }
+    for _ in {1..50}; do [[ -n $(channel_of "$ap") ]] && break 2; sleep 0.1; done
+    stop_program "$run/ap.pid" wpa_supplicant
+  done
   [[ -n $(channel_of "$ap") ]] || { tail -n 5 "$run/ap.log" >&2; die "The Wi-Fi card refused the access point."; }
   ip addr add "$address/24" dev "$ap"
 
@@ -206,7 +262,15 @@ own_wifi() { nmcli -t -f DEVICE,TYPE device | awk -F: -v ap="$ap" '$2=="wifi" &&
 
 state=${CEMU3DS_STATE:-${HOME:-}/.config/cemu-3ds-stream}
 password_file() { echo "$state/hotspot-password"; }
-only_2ghz=$state/hotspot-2.4ghz   # this file is there if "2.4ghz" is on
+# PCs from before 3.4.0 have a password, but no name of their own. They keep the old one.
+name_file=$state/hotspot-name
+name() { if [[ -s $name_file ]]; then cat "$name_file"; else echo "$ssid"; fi; }
+own_file=$state/own-wifi
+old_2ghz=$state/hotspot-2.4ghz   # 3.3.0 had this file for "2.4ghz"
+own_mode() {
+  local mode; mode=$(cat "$own_file" 2>/dev/null) || { [[ ! -e $old_2ghz ]] || mode=2.4ghz; }
+  if [[ $mode =~ ^(2\.4ghz|off)$ ]]; then echo "$mode"; else echo both; fi
+}
 
 as_root() {
   if [[ -e $trusted ]]; then
@@ -219,17 +283,19 @@ as_root() {
 }
 
 start() {
-  local wifi file psk band=any
+  local wifi file psk
   wifi=$(own_wifi); [[ -n $wifi ]] || die "No Wi-Fi card found."
   file=$(password_file)
   if [[ ! -s $file ]]; then
     # No look-alike characters: it has to be typed on the 3DS once.
     psk=$(LC_ALL=C tr -dc 'a-hjkmnp-z2-9' < <(head -c 1000 /dev/urandom))
     mkdir -p "${file%/*}"; ( umask 077; echo "${psk:0:12}" > "$file" )
+    psk=$(LC_ALL=C tr -dc 'A-HJKMNP-Z2-9' < <(head -c 1000 /dev/urandom))
+    echo "$ssid-${psk:0:4}" > "$name_file"
   fi
   [[ $(< "$file") =~ ^[a-z0-9]{12}$ ]] || die "The password file $file is damaged. Delete it and try again."
-  [[ ! -e $only_2ghz ]] || band=2.4ghz
-  as_root root-up "$wifi" "$band" "$@" < "$file" || die "The hotspot did not start."
+  [[ $(name) =~ ^$ssid(-[A-Z0-9]{4})?$ ]] || die "The file $name_file is damaged. Delete $file and try again."
+  as_root root-up "$wifi" "$(own_mode)" "$(name)" "$@" < "$file" || die "The hotspot did not start."
   status
 }
 
@@ -241,20 +307,18 @@ stop() {
 
 status() {
   [[ -n $(channel_of "$ap") && -e $run/leases ]] || { echo "The hotspot is off."; return; }
-  echo "Network:  $ssid"
+  echo "Network:  $(name)"
   echo "Password: $(cat "$(password_file)")"
   echo "Channel:  $(channel_of "$ap")"
   echo "This PC:  $address"
   echo "Devices:  $(awk '{printf "%s ", $3}' "$run/leases")"
 }
 
-choose_2ghz() {
+choose_own() {
   case ${1:-} in
-    on) mkdir -p "$state"; touch "$only_2ghz"
-      echo "From the next start on, this PC leaves 5 GHz while the hotspot runs, so its internet is slower then." ;;
-    off) rm -f "$only_2ghz" ;;
-    "") if [[ -e $only_2ghz ]]; then echo on; else echo off; fi ;;
-    *) die "Usage: hotspot.sh 2.4ghz on | off" ;;
+    both|2.4ghz|off) mkdir -p "$state"; echo "$1" > "$own_file"; rm -f "$old_2ghz" ;;
+    "") own_mode ;;
+    *) die "Usage: hotspot.sh own-wifi both | 2.4ghz | off" ;;
   esac
 }
 
@@ -282,9 +346,9 @@ case ${1:-} in
   *) [[ $self != "$trusted" ]] || die "Use the script that this copy was made from."
     case ${1:-} in
       start) shift; start "$@" ;;
-      2.4ghz) choose_2ghz "${2:-}" ;;
+      own-wifi) choose_own "${2:-}" ;;
       no-password) no_password "${2:-}" ;;
       stop|status) "$1" ;;
-      *) sed -n '2,19s/^# \{0,1\}//p' "$self"; exit 1 ;;
+      *) sed -n '2,20s/^# \{0,1\}//p' "$self"; exit 1 ;;
     esac ;;
 esac

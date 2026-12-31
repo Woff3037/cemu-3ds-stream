@@ -2,6 +2,7 @@
 #include "../src/input/motion.hpp"
 #include "../src/system/lid.hpp"
 #include "../src/system/open_game.hpp"
+#include "../src/system/pc_status_page.hpp"
 #include "../src/system/stream_profile.hpp"
 #include "../src/system/wifi_link.hpp"
 #include "../src/wiiu_layout.hpp"
@@ -42,7 +43,7 @@ struct FakeWifi {
         for (size_t i = 0; network.empty() && i < slots.size(); i++) {
             for (auto &name : in_range) {
                 if ((mask >> (i + first_bit) & 1) && name == slots[i] &&
-                    (name != wifi_link::NETWORK || attempts >= appears)) {
+                    (!wifi_link::is_pc(name) || attempts >= appears)) {
                     network = name;
                 }
             }
@@ -89,7 +90,9 @@ static void test_wifi_link() {
     FakeWifi off{{"Home", pc}, {"Home"}};
     off.network = "Home";
     check(join(off) == Result::NOT_FOUND &&
-              off.attempts == wifi_link::ATTEMPTS,
+              off.attempts == wifi_link::ATTEMPTS &&
+              wifi_link::PATIENT_ATTEMPTS * 4 > 300 + 60 &&
+              wifi_link::PATIENT_SECONDS > 300 + 60,
           "link: gives up in the end when the hotspot is off");
 
     all = true;
@@ -111,6 +114,25 @@ static void test_wifi_link() {
     check(join(woken, "Home") == Result::CONNECTED && woken.network == "Home",
           "link: finds any other saved network again after sleep mode");
 
+    using wifi_link::is_pc;
+    check(is_pc(pc) && is_pc(pc + "-7K2P") && !is_pc(pc + "x") &&
+              !is_pc("Home") && !is_pc("") && !is_pc("My " + pc),
+          "link: knows the names of all PCs");
+    all = true;
+    for (int first_bit : {0, 1}) {
+        for (auto &here : {pc, pc + "-AAAA", pc + "-BBBB"}) {
+            FakeWifi several{{pc + "-AAAA", pc, pc + "-BBBB"}, {here}};
+            several.first_bit = first_bit;
+            all &= join(several) == Result::CONNECTED && several.network == here;
+        }
+        // After sleep mode, only the PC from before will do
+        FakeWifi mine{{pc + "-AAAA", pc + "-BBBB"}, {pc + "-AAAA", pc + "-BBBB"}};
+        mine.first_bit = first_bit;
+        all &= join(mine, pc + "-BBBB") == Result::CONNECTED &&
+               mine.network == pc + "-BBBB";
+    }
+    check(all, "link: finds the right one of several PCs");
+
     FakeWifi cancelled{{"Home", pc}, {"Home", pc}};
     cancelled.cancel = true;
     check(join(cancelled) == Result::CANCELLED && cancelled.attempts == 1,
@@ -119,7 +141,10 @@ static void test_wifi_link() {
     using wifi_link::in_use;
     FakeWifi home{{"Home", pc}, {"Home", pc}}, nowhere{{"Home", pc}, {}};
     home.network = "Home";
+    FakeWifi named{{pc + "-7K2P"}, {}};
+    named.network = pc + "-7K2P";
     check(in_use(there, wifi_link::PC_ADDRESS) &&
+              in_use(named, wifi_link::PC_ADDRESS) &&
               !in_use(there, "192.168.1.10") &&
               !in_use(home, wifi_link::PC_ADDRESS) &&
               !in_use(home, "192.168.1.10") &&
@@ -197,12 +222,58 @@ static void test_open_game() {
           "games: a game that is not in the list any more");
 }
 
+static void test_pc_status() {
+    using namespace pc_status;
+    std::string packet = "3PCS0123456789abcdef";
+    auto read = [](const std::string &data, Answer &answer) {
+        return read_answer(reinterpret_cast<const uint8_t *>(data.data()),
+                           data.size(), answer);
+    };
+    Answer a;
+    check(read(packet, a) && !a.full && a.number[15] == 'f',
+          "PC STATUS: the PC wants to know who asks");
+    check(!read("3PCS", a) && !read("3MIC" + packet.substr(4), a),
+          "PC STATUS: other messages do not count");
+    check(read(packet + "0-30" + "0Battery\t85%\n2Heat\tCPU 90\n\n1x", a) &&
+              a.full && a.line == '0' && a.saver == '-' && a.hours == '3' &&
+              a.lines.size() == 4 && a.lines[1].level == 2 &&
+              a.lines[1].title == "Heat" && a.lines[1].text == "CPU 90" &&
+              a.lines[3].text.empty(),
+          "PC STATUS: reads the lines, even odd ones");
+    check(next_value(a, 'L') == '1' && next_value(a, 'P') == 0 &&
+              next_value(a, 'H') == '1' && next_value(a, 'Z') == '1',
+          "PC STATUS: what the buttons ask for");
+    bool everywhere = true;
+    for (int x = 0; x < WIDTH; x++) {
+        for (int y = 0; y < HEIGHT; y++) {
+            everywhere &= (button_at(x, y) != nullptr) == (y >= 120);
+        }
+    }
+    check(everywhere && button_at(319, 160)->order == 'Z' &&
+              button_at(5, 239)->order == 0,
+          "PC STATUS: the buttons are where they are drawn");
+
+    // Any text has to stay inside the picture
+    std::vector<uint16_t> font(WIDTH * HEIGHT, 0xFFFF);
+    std::vector<uint16_t> target(WIDTH * HEIGHT + 2, 0x1234);
+    View view;
+    view.state = View::OPEN;
+    for (int i = 0; i < 9; i++) {
+        view.answer.lines.push_back({2, std::string(50, 'W'),
+                                     std::string(500, '\xFF')});
+    }
+    paint(view, target.data() + 1, font.data());
+    check(target.front() == 0x1234 && target.back() == 0x1234,
+          "PC STATUS: long texts get cut off");
+}
+
 int main() {
     test_wifi_link();
     test_microphone();
     test_open_game();
     test_lid();
     test_stream_profile();
+    test_pc_status();
 
     // --- touch
     auto top_left = wiiu::touch_to_stick(0, wiiu::PAD_Y);

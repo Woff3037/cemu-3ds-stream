@@ -89,6 +89,20 @@ class MicrophoneTouchHandler : public TouchHandlerBase {
     int last_y = 0;
 };
 
+class PcStatusTouchHandler : public TouchHandlerBase {
+  public:
+    PcStatusTouchHandler();
+    ~PcStatusTouchHandler();
+
+  private:
+    void _handle_touch_down(touchPosition touch) override;
+    void _handle_touch_up(touchPosition touch) override;
+    void _handle_touch_hold(touchPosition touch) override;
+
+  private:
+    touchPosition last = {};
+};
+
 class GamepadTouchHandler : public TouchHandlerBase {
   public:
     GamepadTouchHandler(GAMEPAD_STATE *gamepad_in);

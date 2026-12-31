@@ -55,5 +55,6 @@ check(status.heat_text({"chip": 50, "wifi": 72, "ssd": 31}) == ("Wi-Fi 72°", 0)
       status.heat_text({"chip": 72, "wifi": 72}) == ("CPU 72°", 1) and status.heat_text({}) is None,
       "heat: shows the part that is closest to its limit")
 dump = "Station 00 (on cemu3ds0)\n\tsignal:  \t{} [-60, -62] dBm\n\tsignal avg:\t-50 dBm\n"
-check([status.link_text(dump.format(s))[0] for s in (-55, -70, -80)] == ["Link good", "Link fair", "Link weak"] and
-      status.link_text("") is None, "link: good, fair or weak")
+check([status.link_text(status.link_signal(dump.format(s)))[0] for s in (-55, -70, -80)] ==
+      ["Link good", "Link fair", "Link weak"] and status.link_text(status.link_signal("")) is None,
+      "link: good, fair or weak")

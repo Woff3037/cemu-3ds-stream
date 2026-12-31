@@ -57,6 +57,8 @@ int gs_applist(PSERVER_DATA server, PAPP_LIST *app_list);
 int gs_unpair(PSERVER_DATA server);
 int gs_pair(PSERVER_DATA server, char* pin);
 int gs_quit_app(PSERVER_DATA server);
+// Signs with the key that this 3DS was paired with. Returns the length, or 0 if it does not work.
+size_t gs_sign(const void *message, size_t length, unsigned char *signature, size_t room);
 
 #ifdef __cplusplus
 }

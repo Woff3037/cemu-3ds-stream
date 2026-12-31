@@ -25,13 +25,18 @@ pause() { sleep "$1" & wait $!; }
 # after a stream, too: a PC that nobody touched for long sleeps the moment it is allowed to,
 # and that must not happen when the 3DS only lost its connection. With an open game, somebody
 # probably closed the 3DS for a break, and it can only come back while this PC is awake.
-stay_awake=900 stay_awake_with_game=3600
-paused=${XDG_RUNTIME_DIR:-}/cemu-3ds-stream/paused
+stay_awake=900
+run=${XDG_RUNTIME_DIR:-}/cemu-3ds-stream
+paused=$run/paused
+hours() { cat "$run/wait-hours" 2>/dev/null || echo 1; }   # chosen on the 3DS, see remote.py
+# On GNOME, wake.py then lets this PC sleep and wakes it from time to time, for eight hours. GNOME
+# must not send it to sleep for good in between. That does not stop wake.py itself.
+looks_for_3ds=0; [[ ${XDG_CURRENT_DESKTOP:-} != *GNOME* ]] || looks_for_3ds=$(( 8 * 3600 + 900 ))
 awake= last_stream=
 keep_awake() {
   local limit=$stay_awake
   if streaming; then last_stream=$SECONDS; fi
-  if [[ -e $paused ]]; then limit=$stay_awake_with_game; fi
+  if [[ -e $paused ]]; then limit=$(( $(hours) * 3600 + looks_for_3ds )); fi
   if [[ -z $last_stream ]] || (( SECONDS >= last_stream + limit )); then
     [[ -z $awake ]] || kill "$awake" 2>/dev/null
     awake=

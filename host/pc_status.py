@@ -3,6 +3,8 @@
 
 - If wanted (cemu3ds.sh status-line on), a line below the GamePad picture shows the battery, the
   hottest part, the direct link and the time. That strip of the touch screen is black otherwise.
+- The page PC STATUS on the 3DS gets the same and more, and its buttons work (see remote.py).
+- During a long break, the PC sleeps and looks for the 3DS from time to time (see wake.py).
 - When the battery runs low, a warning covers the top of the game for a while. When it is almost
   empty and a game is open, the PC goes to sleep, and the game stays in memory.
 
@@ -22,6 +24,8 @@ import time
 from pathlib import Path
 
 import heat_guard
+import remote
+import wake
 
 HERE = Path(__file__).resolve().parent
 RUN = heat_guard.RUN
@@ -89,12 +93,14 @@ def heat_text(heat):
     return f"{ {'chip': 'CPU', 'wifi': 'Wi-Fi', 'ssd': 'SSD'}[part]} {heat[part]:.0f}°", level
 
 
-def link_text(dump):
+def link_signal(dump):
     """From "iw dev ... station dump", so only for the direct link"""
-    signals = [int(s) for s in re.findall(r"^\s*signal:\s*(-\d+)", dump, re.M)]
-    if not signals:
+    return max((int(s) for s in re.findall(r"^\s*signal:\s*(-\d+)", dump, re.M)), default=None)
+
+
+def link_text(best):
+    if best is None:
         return None
-    best = max(signals)
     return ("Link good", GOOD) if best >= -67 else ("Link fair", GOOD) if best >= -75 else ("Link weak", WARNING)
 
 
@@ -254,16 +260,16 @@ class Readings(threading.Thread):
 
     def __init__(self):
         super().__init__(daemon=True)
-        self.heat, self.link, self.wanted = {}, None, threading.Event()
+        self.heat, self.signal, self.wanted = {}, None, threading.Event()
 
     def run(self):
         while True:
             self.wanted.wait()
             self.heat = heat_guard.temperatures()
             if Path(f"/sys/class/net/{HOTSPOT}").exists():
-                self.link = link_text(heat_guard.run("iw", "dev", HOTSPOT, "station", "dump").stdout)
+                self.signal = link_signal(heat_guard.run("iw", "dev", HOTSPOT, "station", "dump").stdout)
             else:
-                self.link = None
+                self.signal = None
             time.sleep(2)
 
 
@@ -279,7 +285,7 @@ def log(text):
 
 
 def main():
-    display = sys.argv[1]
+    display, port = sys.argv[1], int(sys.argv[2])
 
     def stop(*_):
         signal.signal(signal.SIGTERM, signal.SIG_IGN)   # a second one would only cause an error message
@@ -289,6 +295,9 @@ def main():
     os.environ["PATH"] += ":/usr/sbin:/sbin"
     battery, low, bar, readings = Battery(), LowBattery(), heat_guard.Bar(), Readings()
     readings.start()
+    page = remote.Page(port, readings, battery, log)
+    page.start()
+    breaks = wake.Watch(log)
     strip, shown, drawn_at, bar_ends, retry = None, None, 0, None, 0
     try:
         while True:
@@ -314,15 +323,18 @@ def main():
                 bar.hide()
                 bar_ends = None
 
+            # A long break
+            breaks.look(RUN / "paused", int(remote.waiting_hours()) * 3600, readings.signal is not None, battery)
+
             # The line
             wanted = is_wanted() and not paused   # nobody sees it while the game is paused
-            (readings.wanted.set if wanted else readings.wanted.clear)()
+            (readings.wanted.set if wanted or paused or page.is_open() else readings.wanted.clear)()
             if not wanted and strip:
                 strip.close()
                 strip = None
             elif wanted and (strip or now >= retry):
                 cells = [c for c in (battery_text(battery.percent, battery.charging, battery.left),
-                                     heat_text(readings.heat), readings.link, (time.strftime("%H:%M"), GOOD)) if c]
+                                     heat_text(readings.heat), link_text(readings.signal), (time.strftime("%H:%M"), GOOD)) if c]
                 levels = [level for _, level in cells]
                 try:
                     if not strip:
@@ -338,6 +350,7 @@ def main():
             time.sleep(1)
     finally:
         bar.hide()
+        page.desk.power.restore()
 
 
 if __name__ == "__main__":

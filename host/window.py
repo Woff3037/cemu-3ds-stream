@@ -23,6 +23,11 @@ TITLE = "Cemu 3DS Stream"
 APP_ID = "io.github.woff3037.Cemu3dsStream"  # as in desktop.sh
 LID = "Stay awake with the lid closed"
 STATUS = "Status line on the 3DS"
+# What this PC's own Wi-Fi does while the direct link is on: for hotspot.sh, in the list, and below it
+WIFI_MODES = (
+    ("both", "2.4 + 5 GHz", "This PC keeps its own Wi-Fi as it is, also on 5 GHz."),
+    ("2.4ghz", "2.4 GHz", "This PC's own Wi-Fi leaves 5 GHz while the direct link is on, so its internet is slower."),
+    ("off", "Off", "This PC's own Wi-Fi is off while the direct link is on, so there is no internet over Wi-Fi."))
 SWITCH_3DS = "The 3DS has its own switch: HOME, then MICROPHONE."
 
 
@@ -47,12 +52,14 @@ def sound_works():
 
 def look():
     """What is going on right now"""
-    link = script("hotspot.sh", "status")[1].startswith("Network")
+    network = re.match(r"Network: +(\S+)", script("hotspot.sh", "status")[1])
+    link = bool(network)
     microphone = script("cemu3ds.sh", "microphone")[1]
     return {"host": script("cemu3ds.sh", "status")[1], "sound": sound_works(), "paused": (RUN / "paused").exists(), "link": link,
+            "network": network and network[1],
             "address": None if link else own_address(),
             "microphone": microphone == "anywhere" or microphone == "on" and link,
-            "only_2ghz": script("hotspot.sh", "2.4ghz")[1] == "on", "lid": script("lid.sh", "status")[1],
+            "wifi_mode": script("hotspot.sh", "own-wifi")[1], "lid": script("lid.sh", "status")[1],
             "status_line": script("cemu3ds.sh", "status-line")[1] == "on",
             "no_password": script("hotspot.sh", "no-password")[1] == "on"}
 
@@ -112,8 +119,8 @@ class Window(Adw.ApplicationWindow):
         self.link = self.switch("Direct link", "", self.change_link)
         self.no_password = self.switch("Do not ask for the password", "", self.change_no_password)
         self.first = Adw.ActionRow(title="First time only", subtitle_selectable=True)
-        self.only_2ghz = self.switch("Keep this PC on 2.4 GHz", "Only if the 3DS keeps losing the direct link. "
-                                     "This PC's internet is slower while the link is on.", self.change_2ghz)
+        self.wifi_mode = Adw.ComboRow(title="Wi-Fi mode", model=Gtk.StringList.new([name for _, name, _ in WIFI_MODES]))
+        self.wifi_mode.connect("notify::selected", lambda *_: self.syncing or self.change_wifi_mode())
         self.microphone = self.switch("Microphone", "", self.change_microphone)
         self.lid = self.switch(LID, "Only once: when you open the lid again, this goes off. "
                                "If this PC gets too hot meanwhile, it goes to sleep.", self.change_lid)
@@ -132,7 +139,7 @@ class Window(Adw.ApplicationWindow):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_start=18, margin_end=18,
                       margin_top=6, margin_bottom=18)
         for part in (self.heading, self.text, self.again,
-                     self.group(self.link, self.first, self.no_password, self.only_2ghz),
+                     self.group(self.link, self.first, self.no_password, self.wifi_mode),
                      self.group(self.status_line, self.microphone, self.lid), self.buttons,
                      Gtk.Label(label="You can close this window. Everything keeps running until you choose Stop.",
                                wrap=True, justify=Gtk.Justification.CENTER, css_classes=["dim-label", "caption"])):
@@ -184,7 +191,7 @@ class Window(Adw.ApplicationWindow):
         self.text.set_selectable(host == "off")  # to copy a command from it
         self.again.set_visible(host == "off")
         self.show_tray()
-        for part in (self.link, self.no_password, self.only_2ghz, self.status_line, self.microphone, self.lid,
+        for part in (self.link, self.no_password, self.wifi_mode, self.status_line, self.microphone, self.lid,
                      self.buttons):
             part.set_sensitive(host not in (None, "off"))
         if not now:
@@ -194,7 +201,9 @@ class Window(Adw.ApplicationWindow):
         self.syncing = True
         self.link.set_active(now["link"])
         self.no_password.set_active(now["no_password"])
-        self.only_2ghz.set_active(now["only_2ghz"])
+        mode = [key for key, _, _ in WIFI_MODES].index(now["wifi_mode"] or "both")
+        self.wifi_mode.set_selected(mode)
+        self.wifi_mode.set_subtitle(WIFI_MODES[mode][2])
         self.microphone.set_active(now["microphone"])
         self.status_line.set_active(now["status_line"])
         self.lid.set_active(now["lid"] == "on")
@@ -208,7 +217,7 @@ class Window(Adw.ApplicationWindow):
         self.first.set_visible(now["link"])
         if now["link"]:
             password = (STATE / "hotspot-password").read_text().strip()
-            self.first.set_subtitle("In the 3DS's internet settings, add the network <b>Cemu3DS</b> "
+            self.first.set_subtitle(f"In the 3DS's internet settings, add the network <b>{now['network']}</b> "
                                     f"with the password <b>{password}</b>.")
         exposed = now["microphone"] and not now["link"]
         self.microphone.set_subtitle("Others in this network could listen. " + SWITCH_3DS if exposed else
@@ -353,28 +362,31 @@ class Window(Adw.ApplicationWindow):
 
         self.work(change, self.refresh)
 
-    def change_2ghz(self, on):
+    def change_wifi_mode(self):
+        mode, name, effect = WIFI_MODES[self.wifi_mode.get_selected()]
+        if mode == self.now["wifi_mode"]:
+            return
+
         def save(answer):
             if answer == "no":
                 self.refresh()
                 return
-            self.work(lambda: script("hotspot.sh", "2.4ghz", "on" if on else "off") and
+            self.work(lambda: script("hotspot.sh", "own-wifi", mode) and
                       (start_link() if answer == "now" else None), self.refresh)
 
-        interrupts = "restarts the hotspot and interrupts the stream, but the game stays open."
-        if on:
-            answers = {"no": "Stay on 5 GHz (recommended)", "later": "Use 2.4 GHz from next time", "now": "Use 2.4 GHz now"}
-            if not self.now["link"]:
-                answers = {"no": "Stay on 5 GHz (recommended)", "later": "Use 2.4 GHz"}
-            self.ask("This makes this PC's internet slower", "The hotspot always uses 2.4 GHz, because the 3DS cannot "
-                     "do anything else. With this option, the PC's own Wi-Fi leaves 5 GHz too, but only while the "
-                     "direct link is on.\n\nOnly use it if the 3DS keeps losing the connection."
-                     + (f"\n\nUsing it now {interrupts}" if self.now["link"] else ""), answers, save)
-        elif self.now["link"]:
-            self.ask("Go back to 5 GHz now?", f"That {interrupts} Otherwise, this PC goes back when the direct link "
-                     "goes off.", {"later": "Later", "now": "Now"}, save)
-        else:
+        if mode == "both" and not self.now["link"]:
             save("later")
+            return
+        body = effect
+        if mode == "off":
+            body += " Downloads, calls and everything else that needs it stop meanwhile."
+        if mode != "both":
+            body += "\n\nOnly use it if the 3DS loses the connection."
+        answers = {"no": "Cancel", "later": "Use it from next time" if self.now["link"] else "Use it"}
+        if self.now["link"]:
+            body += "\n\nUsing it now restarts the hotspot and interrupts the stream, but the game stays open."
+            answers["now"] = "Use it now"
+        self.ask(f"Change the Wi-Fi mode to {name}?", body, answers, save)
 
     def stop(self):
         def stop_now():

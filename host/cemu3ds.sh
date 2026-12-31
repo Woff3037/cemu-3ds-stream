@@ -118,7 +118,7 @@ fi
 "$here/touch_bridge.py" "$WAYLAND_DISPLAY" > "$run/touch.out" 2>&1 &
 helpers+=($!)
 port=$(sed -n 's/^port *= *//p' "$state/sunshine.conf" 2>/dev/null) || true
-"$here/pc_status.py" "$WAYLAND_DISPLAY" > "$run/status.out" 2>&1 &
+"$here/pc_status.py" "$WAYLAND_DISPLAY" $(( ${port:-47989} + 14 )) > "$run/status.out" 2>&1 &
 helpers+=($!)
 "$here/mic_bridge.py" $(( ${port:-47989} + 13 )) "$mic" > "$run/mic.out" 2>&1 &
 helpers+=($!)
@@ -146,7 +146,7 @@ close_game() {
   for p in $all; do
     if [[ $(cat "/proc/$p/comm" 2>/dev/null) == cemu ]]; then kill "$p" || true; kill -CONT "$p" || true; fi
   done
-  rm -f "$run/paused"
+  rm -f "$run/paused" "$run/game"
   for _ in {1..50}; do running || break; sleep 0.1; done
   if running; then kill -9 $all "$game_pid" 2>/dev/null || true; fi
   wait "$game_pid" 2>/dev/null || true
@@ -160,6 +160,7 @@ start_game() {                # $1 = file to start, or nothing for Cemu's own wi
     --env=XDG_DATA_DIRS="$run:/app/share:/usr/share:/usr/share/runtime/share" info.cemu.Cemu ${1:+-g "$1"} > "$run/cemu.out" 2>&1 8>&- &
   game_pid=$!
   current=$1
+  echo "$1" > "$run/game"
 }
 
 # The game only runs while a 3DS shows it. It stays in memory and goes on where it was.
@@ -186,7 +187,7 @@ watch_stream() {
   done
 }
 
-rm -f "$run/control" "$run/paused"; mkfifo "$run/control"
+rm -f "$run/control" "$run/paused" "$run/game" "$run/wait-hours"; mkfifo "$run/control"
 exec 8<>"$run/control"
 trap 'close_game; kill "${helpers[@]}" 2>/dev/null || true' EXIT
 if (( sunshine )); then watch_stream & helpers+=($!); fi

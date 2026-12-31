@@ -19,6 +19,7 @@
 
 #include "../audio/microphone.hpp"
 #include "../system/dispatcher.hpp"
+#include "../system/pc_status.hpp"
 #include "../wiiu_layout.hpp"
 #include "gamepad_bgr.h"
 #include "keyboard_bgr.h"
@@ -68,6 +69,7 @@ VideoDecoderBase::VideoDecoderBase(int width, int height) {
     pDispatcher->subscribe(MessageType::KEYBOARD_STATE_CHANGED, this);
     pDispatcher->subscribe(MessageType::EXIT_STREAM, this);
     pDispatcher->subscribe(MessageType::MICROPHONE_CHANGED, this);
+    pDispatcher->subscribe(MessageType::PC_STATUS_CHANGED, this);
 }
 
 VideoDecoderBase::~VideoDecoderBase() {
@@ -76,6 +78,7 @@ VideoDecoderBase::~VideoDecoderBase() {
     pDispatcher->unsubscribe(MessageType::KEYBOARD_STATE_CHANGED, this);
     pDispatcher->unsubscribe(MessageType::EXIT_STREAM, this);
     pDispatcher->unsubscribe(MessageType::MICROPHONE_CHANGED, this);
+    pDispatcher->unsubscribe(MessageType::PC_STATUS_CHANGED, this);
 }
 
 void VideoDecoderBase::accept(IMessage *msg) {
@@ -97,6 +100,14 @@ void VideoDecoderBase::accept(IMessage *msg) {
         if (touch_type == N3dsTouchType::MICROPHONE) {
             _accept_touch_state_changed(touch_type);
         }
+        break;
+    case MessageType::PC_STATUS_CHANGED:
+        renderer_lock.lock();
+        if (touch_type == N3dsTouchType::PC_STATUS) {
+            (static_cast<N3dsRendererNormal *>(renderer.get()))
+                ->set_bottom_screen(pc_status::picture());
+        }
+        renderer_lock.unlock();
         break;
     default:
         break;
@@ -169,6 +180,13 @@ void VideoDecoderBase::_accept_touch_state_changed(N3dsTouchType ttype) {
             pixel_size);
         (static_cast<N3dsRendererNormal *>(renderer.get()))
             ->set_bottom_screen(microphone_picture());
+        break;
+    case (N3dsTouchType::PC_STATUS):
+        renderer = std::make_unique<N3dsRendererNormal>(
+            surface_width, surface_height, image_width, image_height,
+            pixel_size);
+        (static_cast<N3dsRendererNormal *>(renderer.get()))
+            ->set_bottom_screen(pc_status::picture());
         break;
     default: // Disabled
         renderer = std::make_unique<N3dsRendererMock>();

@@ -15,7 +15,7 @@ void sleep_ms(s64 ms) { svcSleepThread(ms * 1000 * 1000); }
 
 class ConsoleWifi {
   public:
-    explicit ConsoleWifi(const std::string &network = wifi_link::NETWORK)
+    explicit ConsoleWifi(const std::string &network = "")
         : network(network) {}
 
     // ACU_GetSSID fails without a network. Do not ask ACU_GetStatus: right after
@@ -53,11 +53,17 @@ class ConsoleWifi {
 
     wifi_link::Attempt connect(unsigned mask) {
         if (attempts == 0) {
-            printf("Looking for %s... (B to cancel)\n", network.c_str());
-        } else if (attempts == 1 && network == wifi_link::NETWORK) {
+            printf("Looking for %s... (B to cancel)\n",
+                   network.empty() ? "the PC's hotspot" : network.c_str());
+        } else if (attempts == 1 &&
+                   (network.empty() || wifi_link::is_pc(network))) {
             printf("\nThe PC's hotspot is not there yet.\n"
-                   "Turn on direct link in Cemu 3DS Stream on the PC,\n"
-                   "and this goes on by itself. (B to cancel)\n");
+                   "%s (B to cancel)\n",
+                   patient ? "After a long break the PC sleeps, and wakes\n"
+                             "up every five minutes to look for this 3DS.\n"
+                             "So wait a moment, or wake it up."
+                           : "Turn on direct link in Cemu 3DS Stream on the\n"
+                             "PC, and this goes on by itself.");
         } else {
             printf(".");
         }
@@ -101,6 +107,8 @@ class ConsoleWifi {
         return result;
     }
 
+    bool patient = false; // the PC may be asleep
+
   private:
     std::string network;
     int attempts = 0;
@@ -108,11 +116,17 @@ class ConsoleWifi {
 
 } // namespace
 
-wifi_link::Result wifi_link::join() { return rejoin(NETWORK); }
+static wifi_link::Result join_real(const std::string &network, bool patient) {
+    using namespace wifi_link;
+    ConsoleWifi wifi(network);
+    wifi.patient = patient;
+    return join(wifi, network, patient ? PATIENT_ATTEMPTS : ATTEMPTS);
+}
+
+wifi_link::Result wifi_link::join() { return join_real("", false); }
 
 wifi_link::Result wifi_link::rejoin(const std::string &network) {
-    ConsoleWifi wifi(network);
-    return join(wifi, network);
+    return join_real(network, is_pc(network));
 }
 
 std::string wifi_link::current() { return ConsoleWifi().current(); }

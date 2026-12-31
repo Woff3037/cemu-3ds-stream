@@ -32,7 +32,7 @@ static std::map<int, std::map<int, N3dsTouchType>> button_map{
     {1, {{0, N3dsTouchType::KEYBOARD}, {1, N3dsTouchType::ABSOLUTE_TOUCH}}},
     {2, {{0, N3dsTouchType::WIIU_TOUCH}, {1, N3dsTouchType::MAGNIFY_TOUCH}}},
     {3, {{0, N3dsTouchType::DEBUG_TOUCH}, {1, N3dsTouchType::DISABLED}}},
-    {4, {{0, N3dsTouchType::MICROPHONE}, {1, N3dsTouchType::MICROPHONE}}},
+    {4, {{0, N3dsTouchType::MICROPHONE}, {1, N3dsTouchType::PC_STATUS}}},
 };
 
 MenuTouchHandler::MenuTouchHandler() { aptSetHomeAllowed(true); }

@@ -76,6 +76,9 @@ void N3dsTouchscreenInput::_n3dsinput_set_touch(N3dsTouchType touch_type_in) {
     case N3dsTouchType::MICROPHONE:
         handler = std::make_unique<MicrophoneTouchHandler>();
         break;
+    case N3dsTouchType::PC_STATUS:
+        handler = std::make_unique<PcStatusTouchHandler>();
+        break;
     case N3dsTouchType::DEBUG_TOUCH:
         handler = std::make_unique<DebugTouchHandler>();
         break;

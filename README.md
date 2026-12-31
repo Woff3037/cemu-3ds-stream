@@ -28,6 +28,8 @@ This is a modified version of [Moonlight-N3DS](https://github.com/zoeyjodon/moon
 | Choosing and switching games on the 3DS | A real New 3DS XL |
 | Typing on Cemu's pop-up keyboard by touch | A real New 3DS XL |
 | Microphone, for games where you blow or talk | A real New 3DS XL |
+| **PC STATUS**, the page about the PC on the 3DS | A real New 3DS XL |
+| A PC that sleeps and wakes up during long breaks | Tried once for two hours: the PC slept ten times and brought the direct link back each time, and the 3DS connected again by itself |
 | Playing away from home through an Android phone | Tried once with a real New 3DS XL: the stream arrived, with a noticeable delay |
 
 The [list of tested devices](TESTED.md) has the details. If you try another 3DS or PC, please tell us how it went.
@@ -87,8 +89,8 @@ You can also download `cemu-3ds-stream.cia` from the [releases](https://github.c
 
 ## First start
 
-1. Click **Cemu 3DS Stream** on the PC, and switch on **Direct link** in its window. It asks for your password, opens the hotspot **Cemu3DS** and shows the hotspot's password.
-2. On the 3DS, open System Settings, Internet Settings, Connection Settings, and add a new connection. Pick **Cemu3DS** and enter the hotspot's password.
+1. Click **Cemu 3DS Stream** on the PC, and switch on **Direct link** in its window. It asks for your password, opens a hotspot and shows its name, like **Cemu3DS-7K2P**, and its password. Each PC has its own name, so several people can play in the same room.
+2. On the 3DS, open System Settings, Internet Settings, Connection Settings, and add a new connection. Pick that name and enter the password.
 3. Open the app on the 3DS, choose **direct link**, then **pair**. It shows a PIN with four digits.
 4. On the PC, open <https://localhost:47990>. This is the page of Sunshine, the program that streams the picture. The browser warns you, because Sunshine made the certificate itself. The first time, Sunshine asks you to create a login and then to sign in with it. Open **PIN**, enter the four digits and any name for the device, and click **Send**.
 5. On the 3DS, choose **direct link** again and pick a game.
@@ -98,8 +100,10 @@ After that, it only takes the icon and the **Direct link** switch on the PC, and
 ## Playing
 
 - **Buttons** are the same as on the GamePad. START is +, and SELECT is −.
-- **HOME** opens a menu on the touch screen. **WII U** goes back to the game, **GAMES** leads to the list of games, and **GAMEPAD** has areas that press the sticks. **MICROPHONE** switches the microphone on and off. Press HOME again for the 3DS's own HOME Menu.
-- **The game pauses** while no 3DS shows it: when you look at the list, close the 3DS, or lose the connection. It stays open on the PC and goes on where it was. After you open the 3DS again, the app connects by itself, which can take a few seconds. Choosing another game closes it, and so does **close** below the list, which saves power on the PC. Save first. The PC stays awake for an hour meanwhile, and then goes to sleep if nobody uses it. After that, wake it up yourself before you open the 3DS.
+- **HOME** opens a menu on the touch screen. **WII U** goes back to the game, **GAMES** leads to the list of games, and **GAMEPAD** has areas that press the sticks. **MICROPHONE** switches the microphone on and off, and **PC STATUS** shows how the PC is doing. Press HOME again for the 3DS's own HOME Menu.
+- **The game pauses** while no 3DS shows it: when you look at the list, close the 3DS, or lose the connection. It stays open on the PC and goes on where it was. After you open the 3DS again, the app connects by itself, which can take a few seconds. Choosing another game closes it, and so does **close** below the list, which saves power on the PC. Save first. The PC stays awake for an hour meanwhile.
+- **After that hour,** the PC goes to sleep if nobody uses it. A closed 3DS can't wake it, so its clock does: every five minutes, it looks for the 3DS for about 45 seconds. When you open the 3DS, connecting can take up to six minutes, or you wake the PC up yourself. After eight more hours, or below 20% battery, the PC sleeps until somebody wakes it. This needs GNOME, or a laptop with its lid closed in the lid mode. Over the direct link, also switch on **Do not ask for the password** in the window on the PC, because the hotspot has to start again after sleeping.
+- **PC STATUS** shows the PC's battery, temperatures, fans, the direct link and the open game. Its buttons switch the status line and the PC's power saving mode, let the PC wait three hours instead of one for a closed 3DS, and send the PC to sleep. Only a paired 3DS can use this page.
 - **Status line on the 3DS** is a switch in the PC's window. It shows the PC's battery, its hottest part, the quality of the direct link and the time below the GamePad picture.
 - **When the PC's battery runs low,** the 3DS shows a warning at 20% and 10%. At 5%, the PC goes to sleep after a minute if a game is open, and keeps the game in memory. Save your game before that, and charge the PC soon.
 - **New games** appear in the list by themselves while nobody is playing. If the list is already open on the 3DS, leave it with B and open it again.
@@ -121,7 +125,10 @@ The scripts also work without the icon: `host/hotspot.sh start` and `host/cemu3d
 ## Settings
 
 - **On the 3DS:** choose **new**, enter the PC's address, then open **stream settings**. With the direct link, first choose **direct link**, press B in the list of games, and then choose **new** and enter `10.42.73.1`. `fps`, `bitrate` and `packetsize` are remembered separately for each address, with one entry for all phones. The other settings count everywhere. They are saved in `sd:/3ds/moonlight`, in the files that start with `cemu-3ds-stream`. With `wiiu_mode` off, the app shows other streams like regular Moonlight.
-- **2.4 or 5 GHz:** the hotspot is always on 2.4 GHz, because the 3DS can't use anything else. The PC's own Wi-Fi stays on 5 GHz, if that's what it uses. If the 3DS keeps losing the connection, switch on **Keep this PC on 2.4 GHz** in the icon's window. **This makes the PC's internet slower,** but only while the direct link is on. It should help because the Wi-Fi card then needs only one channel. Without the icon, use `host/hotspot.sh 2.4ghz on`, or `off`.
+- **The Wi-Fi mode** is a list in the icon's window. It says what the PC's own Wi-Fi does while the direct link is on. The hotspot itself is always on 2.4 GHz, because the 3DS can't use anything else, and one Wi-Fi card has to do both jobs. If the 3DS loses the connection, try the other two. Without the icon, use `host/hotspot.sh own-wifi both`, `2.4ghz` or `off`.
+  - **2.4 + 5 GHz**, as it is at first: the PC's own Wi-Fi stays as it is, also on 5 GHz.
+  - **2.4 GHz:** the PC's own Wi-Fi leaves 5 GHz, so that the card needs only one channel. **This makes the PC's internet slower.**
+  - **Off:** the card only serves the 3DS. **The PC then has no internet over Wi-Fi,** and neither has the 3DS. The PC connects again by itself when the direct link goes off.
 - **The password question:** the direct link needs admin rights. Switch on **Do not ask for the password** in the icon's window, and the PC asks one last time, and once more after an update of `host/hotspot.sh`. This puts a protected copy of that script into `/usr/local/libexec`, and a rule into `/etc/polkit-1/rules.d` that lets you run it. **From then on, any program you run can switch the hotspot,** but do nothing else as admin. Switching it off removes both. Without the icon, use `host/hotspot.sh no-password on`, or `off`.
 - **The microphone** has two switches, and both have to be on. One is on the 3DS: press HOME during a game and tap **MICROPHONE**. The other is in the icon's window on the PC, or `host/cemu3ds.sh microphone off`, or `on`. Both work at once, while you play. Even then, the 3DS only records while a game listens.
 - **On the PC:** the icon doesn't use these variables. Set them when you start `host/desktop.sh`, which does the same as the icon, in a terminal. For example: `CEMU3DS_GAMES=/mnt/games host/desktop.sh`
@@ -137,7 +144,7 @@ The scripts also work without the icon: `host/hotspot.sh start` and `host/cemu3d
 
 - **"Port 47989 is in use":** another Sunshine is running. Stop it with `systemctl --user stop app-dev.lizardbyte.app.Sunshine`.
 - **The hotspot doesn't start:** your Wi-Fi card has to be able to run a hotspot next to its normal connection. In `iw list`, look for `managed` and `AP` in the same line under "valid interface combinations". If none of these combinations says `#channels <= 2` or more, connect the PC to a 2.4 GHz Wi-Fi first.
-- **The 3DS loses the connection and can't come back:** the hotspot can go silent. This happened to us once, while the PC used 5 GHz Wi-Fi. The game stays open. Click the icon, and switch **Direct link** off and on again. If it happens again, try the [2.4 GHz option](#settings).
+- **The 3DS loses the connection and can't come back:** the hotspot can go silent. This happened to us once, while the PC used 5 GHz Wi-Fi. The game stays open. Click the icon, and switch **Direct link** off and on again. Another time, the PC lost its own Wi-Fi for a moment, and that ended the stream after 47 minutes. If it happens again, try another [Wi-Fi mode](#settings).
 - **The 3DS's connection test fails:** the hotspot only passes on internet that the PC gets over Wi-Fi. If your PC uses a network cable, connect it to your Wi-Fi, unplug the cable, and start the hotspot again.
 - **Logs** are in `/run/user/<your user id>/cemu-3ds-stream/` (the files that end in `.out`) and in `~/.config/cemu-3ds-stream/sunshine.log`. They can contain network addresses and folder names, so read them before you post them.
 

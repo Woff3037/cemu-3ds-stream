@@ -181,7 +181,7 @@ def main():
         for port in (base - 5, base, base + 21):  # secure requests, requests, stream set-up
             listener = socket.create_server((hotspot, port))
             threading.Thread(target=serve_tcp, args=(listener, pc, port, port == base), daemon=True).start()
-        for port in (base + 9, base + 10, base + 11):  # picture, buttons, sound
+        for port in (base + 9, base + 10, base + 11, base + 14):  # picture, buttons, sound, PC STATUS
             listeners[port] = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             bigger_buffers(listeners[port])
             listeners[port].setblocking(False)

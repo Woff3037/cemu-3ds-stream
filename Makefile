@@ -77,7 +77,7 @@ ICON_FLAGS		:=	nosavebackups,visible
 
 # Version
 VERSION_MAJOR	:=	3
-VERSION_MINOR	:=	3
+VERSION_MINOR	:=	4
 VERSION_MICRO	:=	0
 
 #---------------------------------------------------------------------------------
@@ -122,7 +122,8 @@ export VPATH	:=	$(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
 
 export DEPSDIR	:=	$(CURDIR)/$(BUILD)
 
-CFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
+# src/system/input_stream.c contains InputStream.c
+CFILES		:=	$(filter-out InputStream.c,$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c))))
 CPPFILES	:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
 SFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
 PICAFILES	:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.v.pica)))
